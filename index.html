@@ -10,9 +10,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet" />
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <!-- A biblioteca de transcrição (Transformers.js/Whisper) NÃO é carregada aqui:
-         ela é baixada sob demanda pelo código, tentando várias CDNs em sequência,
-         porque o script fixo no cabeçalho falhava sem nova chance em alguns
-         visualizadores (ex.: o do app no iPhone). -->
+         ela é um módulo ES (não define variável global) e é importada sob
+         demanda pelo código com import(), tentando várias CDNs em sequência. -->
     <style>
       button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2.25rem; }
       body { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
@@ -781,46 +780,57 @@ function excluirLigacao(b) {
     }
 
     /* -------- Whisper no navegador (Transformers.js) --------
-       A biblioteca é carregada sob demanda, tentando várias CDNs em
-       sequência (jsdelivr → unpkg → espelhos do jsdelivr), porque em
-       alguns visualizadores — como o do app Muse no iPhone — uma fonte
-       pode ser bloqueada e a biblioteca nunca fica disponível. Cada
-       tentativa aparece na tela, e tocar de novo em "Transcrever agora"
-       ou em "Usar a transcrição automática" repete as tentativas. Se
-       nenhuma fonte carregar, o aviso orienta abrir o site no Safari ou
-       no Chrome do celular, onde a biblioteca carrega normalmente. */
+       A biblioteca é um MÓDULO ES: o arquivo dist/transformers.min.js
+       termina com `export { ... }` e não define variável global nenhuma
+       (conferido no arquivo oficial, em todas as versões 2.x). Carregar
+       esse arquivo com <script src> comum NUNCA funciona: o navegador
+       rejeita o arquivo com erro de sintaxe ("Unexpected token 'export'")
+       e window.Transformers jamais aparece — era esse o defeito que
+       fazia TODAS as fontes falharem, em qualquer navegador. A forma
+       documentada de usar o Transformers.js no navegador é importá-lo
+       como módulo; aqui isso é feito sob demanda com import() dinâmico
+       a partir do script clássico da página, tentando várias CDNs em
+       sequência (jsdelivr → unpkg → espelhos do jsdelivr), porque num
+       visualizador embutido uma fonte pode ser bloqueada. Cada tentativa
+       aparece na tela, e tocar de novo em "Transcrever agora" ou em
+       "Usar a transcrição automática" repete as tentativas. */
     var TF_SOURCES = [
       { nome: "jsdelivr", url: "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js", wasm: "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/" },
       { nome: "unpkg", url: "https://unpkg.com/@xenova/transformers@2.17.2/dist/transformers.min.js", wasm: "https://unpkg.com/@xenova/transformers@2.17.2/dist/" },
       { nome: "espelho Fastly do jsdelivr", url: "https://fastly.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js", wasm: "https://fastly.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/" },
       { nome: "espelho Gcore do jsdelivr", url: "https://gcore.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js", wasm: "https://gcore.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/" }
     ];
-    var LIB_FAIL_MSG = "A transcrição automática não conseguiu carregar neste aparelho: a biblioteca foi tentada em " + TF_SOURCES.length + " fontes diferentes (jsdelivr, unpkg e espelhos) e nenhuma respondeu. Isso costuma ser uma limitação do visualizador onde o site está aberto, como o do app no iPhone. Abra este mesmo site no Safari ou no Chrome do celular: nesses navegadores a biblioteca carrega normalmente e a transcrição funciona.";
-    var tfLoadedFrom = null, tfLoadPromise = null;
+    var LIB_FAIL_MSG = "A transcrição automática não conseguiu carregar neste aparelho: a biblioteca foi tentada em " + TF_SOURCES.length + " fontes diferentes (jsdelivr, unpkg e espelhos) e nenhuma respondeu — confira a internet do aparelho e tente de novo. Se o site estiver aberto dentro de outro aplicativo (um visualizador embutido), abra este mesmo endereço direto no Safari ou no Chrome do celular, onde o carregamento é livre. Enquanto isso, a ligação não se perde: digite ou cole a transcrição no campo abaixo e salve normalmente.";
+    var tfLoadedFrom = null, tfLoadPromise = null, tfModule = null;
     function whisperStatus(kind, msg, pct){ var sink = tsSink || tsShow; sink(kind, msg, pct); }
-    function loadScriptFrom(src){
+    /* Importa a biblioteca como módulo ES a partir da URL da fonte.
+       O import() dinâmico é a única forma de carregar esse arquivo:
+       ele não é um script clássico e não expõe variável global. */
+    function importModule(url){
+      return import(url);
+    }
+    function loadModuleFrom(src){
       return new Promise(function(resolve, reject){
-        var s = document.createElement("script");
         var done = false;
-        var timer = setTimeout(function(){ if(done) return; done = true; try { s.remove(); } catch(e){} reject(new Error("tempo esgotado")); }, 30000);
-        s.src = src.url; s.async = true;
-        s.onload = function(){
+        var timer = setTimeout(function(){ if(done) return; done = true; reject(new Error("tempo esgotado")); }, 45000);
+        importModule(src.url).then(function(mod){
           if(done) return; done = true; clearTimeout(timer);
-          if(window.Transformers && window.Transformers.pipeline){ tfLoadedFrom = src; resolve(window.Transformers); }
-          else { try { s.remove(); } catch(e){} reject(new Error("a biblioteca carregou sem ficar disponível")); }
-        };
-        s.onerror = function(){ if(done) return; done = true; clearTimeout(timer); try { s.remove(); } catch(e){} reject(new Error("a fonte não respondeu")); };
-        document.head.appendChild(s);
+          if(mod && typeof mod.pipeline === "function"){ tfLoadedFrom = src; tfModule = mod; resolve(mod); }
+          else reject(new Error("a biblioteca carregou sem ficar disponível"));
+        }, function(){
+          if(done) return; done = true; clearTimeout(timer);
+          reject(new Error("a fonte não respondeu"));
+        });
       });
     }
     function ensureTransformers(){
-      if(window.Transformers && window.Transformers.pipeline) return Promise.resolve(window.Transformers);
+      if(tfModule && typeof tfModule.pipeline === "function") return Promise.resolve(tfModule);
       if(tfLoadPromise) return tfLoadPromise;
       var chain = Promise.reject(new Error("início das tentativas"));
       TF_SOURCES.forEach(function(src, i){
         chain = chain.catch(function(){
           whisperStatus("busy", "Carregando a biblioteca de transcrição — tentativa " + (i + 1) + " de " + TF_SOURCES.length + " (" + src.nome + ")…");
-          return loadScriptFrom(src);
+          return loadModuleFrom(src);
         });
       });
       tfLoadPromise = chain.then(function(T){ return T; }, function(){
@@ -905,7 +915,7 @@ function excluirLigacao(b) {
         .catch(function(err){
           whisperBusy = false;
           if(err && err.libFailed){
-            tsShow("error", LIB_FAIL_MSG + " Se houver transcrição ao vivo, ela já está no campo; você também pode digitar ou colar a transcrição abaixo e salvar normalmente. Para tentar carregar a biblioteca de novo, toque em “Usar a transcrição automática”.");
+            tsShow("error", LIB_FAIL_MSG + " Se houver transcrição ao vivo, ela já está no campo. Para tentar carregar a biblioteca de novo, toque em “Usar a transcrição automática”.");
             $("btnUseWhisper").hidden = false;
           } else {
             tsShow("error", "A transcrição automática falhou neste aparelho (" + (err && err.message ? err.message : "erro desconhecido") + "). Digite ou cole a transcrição no campo abaixo — dá para salvar e analisar do mesmo jeito.");
