@@ -717,42 +717,71 @@ function excluirLigacao(b) {
     function toLocalInputValue(iso){ var dt = new Date(iso); if(isNaN(dt)) return ""; return dt.getFullYear() + "-" + pad(dt.getMonth() + 1) + "-" + pad(dt.getDate()) + "T" + pad(dt.getHours()) + ":" + pad(dt.getMinutes()); }
     function fromLocalInputValue(v){ if(!v) return new Date().toISOString(); var dt = new Date(v); return isNaN(dt) ? new Date().toISOString() : dt.toISOString(); }
 
-    /* ---------------- parâmetros do negócio ----------------
-       Funil: anúncio → WhatsApp → Gabriel liga e fecha → cliente paga na entrega. */
+    /* ---------------- base do negócio (Segundo Cérebro) ----------------
+       Fonte: notas "Vendas - Roteiro de ligação", "Vendas - Análise das
+       ligações" (6 lotes, 49 ligações) e "Vendas - Onde perdemos vendas".
+       Produto: NervoVision, suplemento em gotas EMBAIXO DA LÍNGUA para a
+       saúde dos olhos (vista embaçada, olho seco, cansaço). Não é colírio,
+       não cura e não substitui médico nem cirurgia.
+       Funil: anúncio → WhatsApp → Gabriel liga → cliente paga depois de
+       receber. As chaves (key) ficam iguais às da versão anterior para não
+       quebrar as ligações já salvas na planilha. */
     var PARAMS = [
-      { key:"abertura", name:"Abertura e rapport", desc:"Cumprimentou, se apresentou e criou conexão antes de falar de produto e preço.",
-        words:["bom dia","boa tarde","boa noite","tudo bem","prazer","meu nome","aqui e o gabriel","gabriel","obrigado pelo contato","me chamou no whatsapp","viu nosso anuncio","viu o anuncio"] },
-      { key:"dor", name:"Descoberta da dor", desc:"Perguntou sobre os sintomas (dor, formigamento, queimação, dormência) e há quanto tempo o cliente sofre com isso.",
-        words:["dor","formigamento","queimacao","dormencia","queima","ha quanto tempo","desde quando","incomoda","sofre","sintoma","pe ","perna","nervo","ciatico","dormindo"] },
-      { key:"produto", name:"Apresentação da solução", desc:"Explicou o NervoVision: o que é, como age no nervo e como é o tratamento com os frascos.",
-        words:["nervovision","frasco","tratamento","capsula","natural","nervo","regenera","vitamina","composicao","tomar","por dia","kit"] },
-      { key:"confianca", name:"Confiança e segurança", desc:"Passou segurança: pagamento só na entrega, garantia, empresa real, sem pagamento adiantado.",
-        words:["pagamento na entrega","so paga quando","paga quando chegar","na entrega","garantia","sem risco","empresa","nota","rastreio","codigo de rastreio","nao precisa pagar agora","pagar nada agora"] },
-      { key:"objecoes", name:"Tratamento de objeções", desc:"Ouviu as objeções (preço, medo, desconfiança, 'vou pensar') e respondeu cada uma sem fugir do assunto.",
-        words:["entendo","compreendo","faz sentido","muita gente","outros clientes","justamente por isso","por isso mesmo","deixa eu te explicar","posso te garantir"] },
-      { key:"urgencia", name:"Urgência e oferta", desc:"Apresentou condição especial com prazo/motivo real para decidir hoje, sem empurrar.",
-        words:["promocao","desconto","hoje","so hoje","ultimas unidades","oferta","frete gratis","metade do preco","condicao especial","enquanto durar"] },
-      { key:"fechamento", name:"Fechamento", desc:"Pediu a venda de forma direta: quantidade de frascos, endereço de entrega e confirmação do pedido.",
-        words:["posso reservar","vou reservar","quantos frascos","seu endereco","endereco de entrega","confirmar o pedido","fechar o pedido","vou gerar seu pedido","passa seu endereco","cep"] },
-      { key:"proximo", name:"Próximo passo pós-ligação", desc:"Combinou o que acontece depois: confirmação no WhatsApp, prazo de entrega e aviso de que o pagamento é na entrega.",
-        words:["whatsapp","vou te mandar","te mando","confirmacao","prazo de entrega","chega em","dias uteis","te aviso","qualquer duvida","me chama"] }
+      { key:"abertura", name:"Abertura", desc:"Se apresentou como Gabriel da NervoVision, lembrou que o cliente chamou no WhatsApp e pediu uns minutos, sem falar de preço.",
+        words:["bom dia","boa tarde","boa noite","tudo bem","aqui e o gabriel","meu nome e gabriel","da nervovision","chamou a gente","chamou no whatsapp","mandou mensagem","viu o anuncio","viu nosso anuncio","tem uns minutinhos","tem um minutinho","pode falar agora"] },
+      { key:"dor", name:"Sondagem do problema", desc:"Perguntou o que mais incomoda nos olhos, há quanto tempo, se usa óculos ou colírio, se tem acompanhamento médico e a nota de 0 a 10.",
+        words:["o que mais incomoda","incomoda","vista embacada","embacad","olho seco","ressecad","cansaco","cansada","lacrimej","coceira","ardencia","ardendo","ha quanto tempo","faz quanto tempo","desde quando","usa oculos","usa colirio","oftalmo","acompanhamento","de 0 a 10","de zero a dez","que nota","atrapalha","no dia a dia","leitura","enxergar"] },
+      { key:"produto", name:"Explicação honesta", desc:"Explicou o uso (gotas embaixo da língua, nunca nos olhos), que é suplemento natural, que o resultado varia e que não substitui médico nem cirurgia.",
+        words:["embaixo da lingua","debaixo da lingua","em baixo da lingua","sublingual","nao pingar","nunca nos olhos","nao e colirio","nao pinga no olho","suplemento","natural","nao substitui","acompanhamento medico","seu medico","aval do medico","varia de pessoa","cada organismo","nao e milagre","nao e cura","olhos mais confortaveis","faz sentido pra","faz sentido para"] },
+      { key:"urgencia", name:"Qualificação do pagamento", desc:"Descobriu quem decide (filho ou filha), em que dia cai a aposentadoria e como vai pagar (Pix, boleto ou cartão), sem escassez inventada.",
+        words:["quem decide","quem ajuda","decide sozinh","seu filho","sua filha","mandar as informacoes","aposentadoria","dia do pagamento","quando recebe","quando cai","dia que recebe","salario","boleto ou cartao","pix, boleto","pix ou boleto","forma de pagamento","como vai pagar","prefere pagar","testar o link","link do cartao"] },
+      { key:"confianca", name:"Confiança com prova", desc:"Respondeu ao medo de golpe com prova concreta: só paga depois de receber, CNPJ, endereço da empresa, resumo e rastreio no WhatsApp.",
+        words:["so paga quando","so paga depois","paga quando chegar","paga quando receber","depois de receber","na entrega","nao e uma compra as cegas","cnpj","endereco da empresa","rastreio","codigo de rastreio","nota fiscal","pode conferir","nao precisa pagar agora","nao paga nada agora"] },
+      { key:"objecoes", name:"Tratamento de objeções", desc:"Ouviu a objeção e respondeu sem medo nem pressão: perguntou quanto cabe no bolso, ofereceu o kit menor ou agendou para a data do dinheiro.",
+        words:["entendo","compreendo","faz sentido","tem razao","quanto cabe","cabe no seu bolso","cabe no bolso","kit menor","um kit menor","agendar","agendo","agendado","chegar no dia","chega no dia","programar a entrega","no dia que a senhora recebe","no dia que o senhor recebe"] },
+      { key:"fechamento", name:"Fechamento confirmado", desc:"Confirmou em voz alta kit e valor, conferiu endereço completo (número, apartamento, CEP, ponto de referência), quem recebe, e pediu o CONFIRMO.",
+        words:["confirmo","digite sim","responder sim","me comprometo","compromisso","resumo","quantos frascos","kit de","endereco completo","numero da casa","apartamento","cep","ponto de referencia","quem vai receber","a propria senhora recebe","o proprio senhor recebe","fica com o kit","fechado entao"] },
+      { key:"proximo", name:"Próximo passo combinado", desc:"Combinou o que acontece depois: resumo no WhatsApp, data de entrega, ligação 1 dia antes e retorno com dia e hora quando não fechou.",
+        words:["vou te mandar","te mando","no whatsapp","pelo whatsapp","prazo de entrega","dias uteis","te ligo","ligo um dia antes","um dia antes","retorno","te retorno","amanha as","que horas","qual horario","rastreio"] }
     ];
 
+    /* Frases que o Segundo Cérebro proíbe na ligação. Cada alerta encontrado
+       tira 1 ponto da nota geral (no máximo 4) e aparece em "O que melhorar". */
+    var ALERTS = [
+      { type:"Promessa de cura ou de resultado", detect:["vai curar","tem cura","cura o problema","cura a ","curar","na raiz","reestrutur","regenera","limpa a visao","limpar a visao","visao limpa","limpa de dentro","cessa o","cessar o","cessar de vez","impede a catarata","travar o avanco","trava o avanco","para o avanco","nao precisa operar","evitar a cirurgia","dispensa a cirurgia","largar o oculos","tirar o oculos","baixar o grau","diminuir o grau","garanto","garantia que","te garanto","vai ficar nitida","visao nitida","90%"],
+        fix:"Prometeu resultado. O roteiro manda dizer só \"suplemento para olhos mais confortáveis; o resultado varia e não substitui médico nem cirurgia\". Promessa vira calote quando o médico ou a família desmente." },
+      { type:"\"Não tem contraindicação\"", detect:["nao tem contraindicacao","nao e contraindica","nao ser contraindica","sem contraindicacao","nenhuma contraindicacao","pode ficar 100% tranquil","pode tomar tranquil"],
+        fix:"Nunca dizer que não tem contraindicação, ainda mais para quem tem pressão alta, diabetes ou toma remédio. Orientar a mostrar o produto ao médico e marcar retorno." },
+      { type:"Escassez ou desconto inventado", detect:["ultimas unidades","so ate hoje","so para hoje","valido so hoje","acaba hoje","oferta unica","poucos lotes","poucas unidades","unidades ate","nao fabricamos","convencer o diretor","abrir uma excecao","indicar 5 pessoas","nao vendemos mais"],
+        fix:"Escassez e condição inventadas soam como golpe e não ajudaram a vender (13/11 e 16/11). Usar só os preços da tabela e o motivo real para decidir." },
+      { type:"Falou mal de cirurgia, SUS ou concorrente", detect:["se arrependem","cirurgia nao resolve","vieram de cirurgia","nem cirurgia","material infeccionado","farinha","fake","jogar no lixo"],
+        fix:"Não atacar cirurgia, SUS nem concorrente. O cliente confia no médico dele; quando ele desmente, a venda vira devolução." },
+      { type:"Palavrão na gravação", detect:["porra","caralho","foda","merda","puta que","vagabund"],
+        fix:"Teve palavrão na gravação (muitas vezes depois de desligar). Encerrar a gravação só depois que a ligação acabar e manter o tom profissional." }
+    ];
+    var PRICE_WORDS = ["r$","reais","697","597","497","457","397","347","297","247"];
+
     var OBJECTIONS = [
-      { type:"Preço — achou caro", detect:["muito caro","ta caro","caro demais","nao tenho dinheiro","sem dinheiro","nao tenho condicao","valor alto","preco alto"],
-        response:"Reconheça o valor do incômodo: some quanto o cliente já gastou (ou vai gastar) com remédios que só aliviam. Quebre o preço por dia de tratamento (\"sai menos de R$ X por dia\") e lembre que ele só paga quando o produto chegar em casa — sem risco de perder dinheiro." },
-      { type:"Desconfiança / medo de golpe", detect:["golpe","nao confio","medo de comprar","e confiavel","isso existe","empresa de verdade","ja cai em golpe","desconfiado"],
-        response:"Não discuta: valide o medo (\"você tem razão em ter cuidado\") e use a maior prova do funil — o pagamento é só na entrega, em dinheiro ou cartão, depois de conferir o produto. Ofereça enviar a confirmação e o rastreio pelo WhatsApp." },
-      { type:"\"Vou pensar\" / adiar", detect:["vou pensar","preciso pensar","depois eu vejo","mais tarde","outro dia","vou ver e te falo","deixa pra depois","nao e agora"],
-        response:"Pergunte o que exatamente ficou faltando decidir (preço, confiança ou o produto?) — \"pensar\" quase sempre esconde uma dessas três. Resolva esse ponto específico e ofereça reservar o pedido com a condição de hoje, pagando só na entrega." },
-      { type:"Precisa falar com esposo(a)/família", detect:["falar com minha esposa","falar com meu marido","minha mulher","meu esposo","minha filha","meu filho decide","consultar"],
-        response:"Apoie a decisão em família e arme o cliente com os argumentos: dor que ele sente todo dia, pagamento só na entrega e garantia. Combine um horário para retornar com a pessoa junto na ligação, em vez de deixar o retorno solto." },
-      { type:"Dúvida se funciona", detect:["funciona mesmo","sera que funciona","ja tentei de tudo","nada funciona","nao acredito","e verdade isso","funciona de verdade"],
-        response:"Conecte com a dor que ele descreveu na ligação e explique como o NervoVision age no nervo (não é só um analgésico que mascara). Reforce a rede de segurança: ele só paga ao receber e pode avaliar o produto em casa." },
-      { type:"Medo de efeito colateral / remédio", detect:["efeito colateral","faz mal","contraindicacao","tomo remedio","pressao alta","diabetes","pode tomar junto","interacao"],
-        response:"Explique a composição natural e que ele não precisa parar nenhum remédio que já toma. Se a dúvida for médica específica, oriente a mostrar o produto ao médico dele — e use isso como motivo de retorno agendado, não como fim da conversa." },
-      { type:"Quer menos frascos / kit menor", detect:["so um frasco","um frasco so","quero um","comecar com um","testar com um","kit menor","menos frascos"],
-        response:"Mostre a conta do tratamento completo: 1 frasco costuma não cobrir o ciclo que o nervo precisa, e o kit sai mais barato por frasco. Se ele insistir, feche o menor — venda feita com pagamento na entrega vale mais que kit grande perdido — e combine o acompanhamento para a recompra." }
+      { type:"Sem dinheiro agora", detect:["nao tenho dinheiro","sem dinheiro","nao tenho condicao","nao posso agora","nao da agora","mes que vem","quando eu receber","so recebo","fim do mes","este mes nao","esse mes nao"],
+        response:"Pergunte em que dia cai a aposentadoria ou o salário e agende a entrega para chegar nesse dia, com uma ligação 1 dia antes. Não deixe virar \"fica para a próxima\" sem data." },
+      { type:"Preço — achou caro", detect:["muito caro","ta caro","esta caro","caro demais","achei caro","valor alto","preco alto","impossivel","de 500 pra cima","nao cabe"],
+        response:"Pergunte quanto cabe no bolso e ofereça o kit menor (kit de 5 meses; os de 2 ou 3 meses só quando a objeção é preço). Não responda com medo (\"caro é continuar com o problema\")." },
+      { type:"Desconfiança / medo de golpe", detect:["golpe","nao confio","desconfi","ja cai","cai em golpe","e confiavel","isso existe","empresa de verdade","anvisa","e verdade isso"],
+        response:"Valide o medo e mostre prova concreta: só paga depois de receber, CNPJ e endereço da empresa, resumo e rastreio no WhatsApp com CONFIRMO. Discurso genérico não convence quem já caiu em golpe." },
+      { type:"Família decide (filho, filha, marido)", detect:["minha filha","meu filho","as filhas","os filhos","falar com minha","falar com meu","falar com as","mostrar pra minha","mostrar pro meu","meu marido","minha esposa","quem decide e","ela autoriza","ele autoriza"],
+        response:"Não envie ainda: família contra é a maior causa de devolução. Mande as informações para o filho ou a filha e marque o retorno com dia e hora, de preferência com a pessoa junto." },
+      { type:"Quer cura ou resultado garantido", detect:["garante","vai curar","tem cura","largar o oculos","tirar o oculos","baixar o grau","passar no exame","nao precisar operar","voltar a enxergar"],
+        response:"Corrija a expectativa: é suplemento para olhos mais confortáveis, não baixa grau e não substitui cirurgia. Se a pessoa só aceita cura, não venda: expectativa errada vira calote." },
+      { type:"Doença séria ou tratamento médico", detect:["catarata","glaucoma","cirurgia marcada","vou operar","injecao","laser","retina","descolamento","pterigio","degeneracao"],
+        response:"Diga que o NervoVision não substitui o tratamento nem a cirurgia e que pode usar junto, com o aval do médico. Só siga se a pessoa entender. Cirurgia marcada costuma ser lead fraco." },
+      { type:"Remédio, pressão ou diabetes", detect:["pressao alta","diabetes","diabetic","tomo remedio","toma remedio","contraindicacao","pode tomar junto","faz mal"],
+        response:"Nunca diga \"não tem contraindicação\". Oriente a mostrar o produto ao médico dele e use isso para marcar um retorno com data." },
+      { type:"Quer só 1 frasco \"para testar\"", detect:["so um frasco","um frasco so","um vidro","so um vidro","so pra testar","so para testar","pra testar","comecar com um"],
+        response:"Atenção: quem pede o mais barato \"para testar\" paga menos. Qualifique o pagamento antes (dia do dinheiro e forma de pagamento) e ofereça o menor kit da tabela." },
+      { type:"Outra pessoa paga ou recebe", detect:["cartao do meu marido","cartao da minha filha","cartao do meu filho","quem vai pagar e","quem paga e","quem recebe e","vai receber pra mim","meu vizinho recebe"],
+        response:"Garanta que o próprio cliente recebe e decide o pagamento. Quando outra pessoa paga ou recebe, o calote aumenta muito." },
+      { type:"Comparando com outro produto", detect:["ozonio","outro produto","outra marca","ja usei outro","nervolares","concorrente","comprei outro"],
+        response:"Não fale mal do concorrente. Pergunte o que não funcionou e explique só o que é verdade sobre o NervoVision." }
     ];
 
     /* ---------------- armazenamento local ---------------- */
@@ -850,30 +879,43 @@ function excluirLigacao(b) {
         scores[p.key] = Math.round(s * 10) / 10;
         detail[p.key] = hits;
       });
-      var overall = Math.round((PARAMS.reduce(function(a, p){ return a + scores[p.key]; }, 0) / PARAMS.length) * 10) / 10;
+      var avg = PARAMS.reduce(function(a, p){ return a + scores[p.key]; }, 0) / PARAMS.length;
+
+      /* Alertas do Segundo Cérebro: frases proibidas e preço antes da sondagem */
+      var alerts = [];
+      ALERTS.forEach(function(a){ var snip = findSnippet(t, a.detect); if(snip) alerts.push({ type: a.type, quote: snip, fix: a.fix }); });
+      var nt = norm(t), firstPrice = -1, firstProbe = -1;
+      PRICE_WORDS.forEach(function(w){ var i = nt.indexOf(norm(w)); if(i !== -1 && (firstPrice === -1 || i < firstPrice)) firstPrice = i; });
+      PARAMS[1].words.forEach(function(w){ var i = nt.indexOf(norm(w)); if(i !== -1 && (firstProbe === -1 || i < firstProbe)) firstProbe = i; });
+      if(firstPrice !== -1 && (firstProbe === -1 || firstPrice < firstProbe))
+        alerts.push({ type: "Falou o preço antes da sondagem", quote: "", fix: "O preço apareceu antes de perguntar o que incomoda. Nas ligações em que o Gabriel abriu pelo preço, o cliente desligou ou recusou. Ordem do roteiro: sondagem, qualificação do pagamento, valor e só então o preço." });
+      var overall = Math.round(Math.max(0, avg - Math.min(4, alerts.length)) * 10) / 10;
 
       var worked = [], improve = [];
+      alerts.forEach(function(a){ improve.push("⚠️ " + a.type + (a.quote ? " (\"" + a.quote + "\")" : "") + " — " + a.fix); });
       PARAMS.forEach(function(p){
         if(scores[p.key] >= 7) worked.push(p.name + " (" + scores[p.key].toFixed(1).replace(".", ",") + ") — " + p.desc);
         else if(scores[p.key] <= 4.5) improve.push(p.name + " (" + scores[p.key].toFixed(1).replace(".", ",") + ") — " + p.desc);
       });
       if(!worked.length) worked.push("A ligação aconteceu e foi registrada — a base para melhorar é analisar e ajustar os pontos abaixo.");
-      if(!improve.length) improve.push("Nenhum parâmetro crítico. O próximo nível é encurtar o caminho até o fechamento e aumentar o ticket (kit completo).");
+      if(!improve.length) improve.push("Nenhum ponto crítico. O próximo nível é oferecer primeiro o kit de 12 meses e agendar a entrega na data do dinheiro.");
 
       var objections = [];
       OBJECTIONS.forEach(function(o){ var snip = findSnippet(t, o.detect); if(snip) objections.push({ type: o.type, quote: snip, response: o.response }); });
-      if(!objections.length && t.trim().length >= 40) objections.push({ type: "Nenhuma objeção clara detectada", quote: "", response: "Se o cliente não objetou e mesmo assim não fechou, a objeção ficou escondida. Na próxima, pergunte direto antes de desligar: \"O que te impede de resolver isso hoje?\"" });
+      if(!objections.length && t.trim().length >= 40) objections.push({ type: "Nenhuma objeção clara detectada", quote: "", response: "Se o cliente não objetou e mesmo assim não fechou, a objeção ficou escondida. Pergunte direto: \"O que falta para a senhora decidir: o valor, a confiança ou a data do pagamento?\"" });
 
-      var analysis = { worked: worked, improve: improve, verdict: "", nextSteps: [] };
+      var alertTxt = alerts.length ? " Atenção: " + alerts.length + (alerts.length === 1 ? " alerta" : " alertas") + " contra o roteiro (" + alerts.map(function(a){ return a.type.toLowerCase(); }).join("; ") + "), que tiram ponto da nota." : "";
+      var analysis = { worked: worked, improve: improve, verdict: "", nextSteps: [], alerts: alerts };
       if(outcome === "fechou"){
-        analysis.verdict = "Venda fechada. O que deu certo: " + (worked.length ? worked.slice(0, 2).map(function(w){ return w.split(" — ")[0]; }).join(" e ") : "condução geral da conversa") + ". Repita esse roteiro nas próximas e confirme valor, endereço e prazo de entrega no WhatsApp.";
-        analysis.nextSteps = ["Enviar confirmação no WhatsApp com valor total e prazo de entrega.", "Confirmar endereço completo com CEP e quem vai receber.", "Manter o cliente informado no WhatsApp até a entrega."];
+        analysis.verdict = "Venda fechada. O que deu certo: " + (worked.length ? worked.slice(0, 2).map(function(w){ return w.split(" — ")[0]; }).join(" e ") : "condução geral da conversa") + "." + alertTxt;
+        analysis.nextSteps = ["Mandar o resumo no WhatsApp (kit, valor, forma de pagamento e data de entrega) e só enviar depois do CONFIRMO.", "Conferir endereço completo (número, apartamento, CEP, ponto de referência) e que o próprio cliente vai receber.", "Programar a entrega para a data da aposentadoria ou do salário e ligar 1 dia antes.", "Na mensagem pós-venda: \"Uso embaixo da língua. Não pingar nos olhos.\""];
+        if(alerts.length) analysis.nextSteps.push("Como houve promessa ou frase fora do roteiro, reforçar no WhatsApp que é suplemento e não substitui o médico, para evitar devolução.");
       } else {
         var weak = PARAMS.filter(function(p){ return scores[p.key] <= 5; }).sort(function(a, b){ return scores[a.key] - scores[b.key]; });
-        var why = weak.length ? "Os pontos mais fracos foram " + weak.slice(0, 2).map(function(p){ return p.name.toLowerCase(); }).join(" e ") + "." : "A condução foi razoável, mas o fechamento não foi pedido com força suficiente.";
+        var why = weak.length ? "Os pontos mais fracos foram " + weak.slice(0, 2).map(function(p){ return p.name.toLowerCase(); }).join(" e ") + "." : "A condução foi razoável, mas o fechamento não foi pedido com clareza.";
         var objWhy = objections.length && objections[0].quote ? " A objeção central foi: " + objections[0].type.toLowerCase() + "." : "";
-        analysis.verdict = "Venda não fechada. " + why + objWhy;
-        analysis.nextSteps = ["Retomar no WhatsApp em até 24h citando a dor que o cliente descreveu na ligação.", objections.length && objections[0].quote ? "Responder a objeção principal (" + objections[0].type + ") com o roteiro sugerido nesta análise." : "Perguntar de forma direta qual é a única coisa que impede o fechamento hoje.", "Oferecer o pagamento na entrega como rede de segurança: ele só paga quando o produto chegar."];
+        analysis.verdict = "Venda não fechada. " + why + objWhy + alertTxt;
+        analysis.nextSteps = [objections.length && objections[0].quote ? "Responder a objeção principal (" + objections[0].type + ") com o roteiro sugerido nesta análise." : "Perguntar direto o que falta para decidir: o valor, a confiança ou a data do pagamento.", "Se o problema é dinheiro, perguntar o dia da aposentadoria e agendar a entrega para chegar nesse dia.", "Marcar o retorno com dia e hora (nunca \"fica para a próxima\") e, se a família decide, mandar as informações para o filho ou a filha."];
       }
       return { scores: scores, overall: overall, objections: objections, analysis: analysis };
     }
