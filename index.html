@@ -323,9 +323,9 @@
               <li>Na planilha, abra <strong>Extensões → Apps Script</strong>, apague o conteúdo do editor, cole o código abaixo e salve.</li>
               <li>No editor do Apps Script, rode a função <strong>instalar</strong> uma vez e autorize o acesso — ela cria a aba “Ligacoes” com os cabeçalhos (data, cliente, transcrição, notas, resultado, objeções, pagamento e link do áudio).</li>
               <li>Clique em <strong>Implantar → Nova implantação → App da Web</strong>: “Executar como: Eu” e “Quem tem acesso: Qualquer pessoa”. Copie a <strong>URL do Web App</strong> (termina em <code>/exec</code>).</li>
-              <li>Crie uma <strong>pasta no Google Drive</strong> para os áudios e copie o <strong>ID da pasta</strong> — é o trecho depois de <code>/folders/</code> no link da pasta.</li>
+              <li><strong>Não é preciso criar nem compartilhar pasta nenhuma no Drive.</strong> O script cria sozinho a pasta <strong>“Audios Analise de Atendimento”</strong> no Drive da conta dona do script e guarda os áudios lá — quem envia uma gravação pelo site não precisa de permissão nenhuma. (Se um dia quiser usar uma pasta específica, o ID dela pode ser colado no passo 2, mas é opcional.)</li>
               <li>Copie também o <strong>ID da planilha</strong> — o trecho depois de <code>/d/</code> no link da planilha.</li>
-              <li>Cole os três valores no passo 2 desta página e salve. Pronto: os dois aparelhos passam a ver os mesmos dados.</li>
+              <li>Cole a <strong>URL do Web App</strong> e o <strong>ID da planilha</strong> no passo 2 desta página e salve (o ID da pasta é opcional). Pronto: os dois aparelhos passam a ver os mesmos dados.</li>
             </ol>
             <pre class="code" id="gasCode">/* ============================================================
    Análise de Atendimento — backend Google (grátis)
@@ -389,14 +389,14 @@ function doPost(e) {
 function salvarLigacao(b) {
   var audioLink = b.audioLink || "";
   var audioError = "";
+  var pastaId = "";
   if (b.audioBase64) {
-    /* Se o envio do áudio falhar (pasta do Drive não encontrada ou
-       sem permissão para a conta do script), a ligação AINDA é
-       salva na planilha, sem o link do áudio, e o motivo volta
-       para o site no campo audioError — a ligação não se perde. */
+    /* Se o envio do áudio falhar, a ligação AINDA é salva na
+       planilha, sem o link do áudio, e o motivo volta para o
+       site no campo audioError — a ligação não se perde. */
     try {
       var res = salvarAudio(b);
-      if (res.ok) audioLink = res.link;
+      if (res.ok) { audioLink = res.link; pastaId = res.pastaId || ""; }
     } catch (e) { audioError = String((e && e.message) || e); }
   }
   var linha = [b.id, b.data, b.cliente, b.telefone, b.duracao || 0,
@@ -410,23 +410,41 @@ function salvarLigacao(b) {
     if (String(ids[i][0]) === String(b.id)) {
       if (!audioLink) linha[15] = sh.getRange(i + 1, 16).getValue();
       sh.getRange(i + 1, 1, 1, linha.length).setValues([linha]);
-      return { ok: true, id: b.id, audioLink: linha[15], audioError: audioError };
+      return { ok: true, id: b.id, audioLink: linha[15], audioError: audioError, pastaId: pastaId };
     }
   }
   sh.appendRow(linha);
-  return { ok: true, id: b.id, audioLink: audioLink, audioError: audioError };
+  return { ok: true, id: b.id, audioLink: audioLink, audioError: audioError, pastaId: pastaId };
 }
 
-/* Salva o arquivo de áudio na pasta do Drive e devolve o link */
+/* Devolve a pasta do Drive onde os áudios são salvos. Se o ID
+   configurado existir e for acessível, usa ele. Se não existir,
+   estiver vazio ou der erro de permissão, cria sozinha (ou
+   reaproveita) a pasta "Audios Analise de Atendimento" na raiz
+   do Drive da conta dona do script. Como o script roda na conta
+   dona, quem envia a gravação pelo site não precisa de
+   permissão nenhuma no Drive. */
+function obterPasta_(b) {
+  if (b && b.pastaId) {
+    try { return DriveApp.getFolderById(b.pastaId); } catch (e) {}
+  }
+  var nome = "Audios Analise de Atendimento";
+  var it = DriveApp.getFoldersByName(nome);
+  if (it.hasNext()) return it.next();
+  return DriveApp.createFolder(nome);
+}
+
+/* Salva o arquivo de áudio na pasta do Drive e devolve o link
+   (e o ID da pasta usada, para o site guardar) */
 function salvarAudio(b) {
-  var pasta = DriveApp.getFolderById(b.pastaId);
+  var pasta = obterPasta_(b);
   var bytes = Utilities.base64Decode(b.audioBase64);
   var blob = Utilities.newBlob(bytes, b.audioMime || "audio/webm",
     b.audioNome || ("ligacao-" + b.id));
   var arq = pasta.createFile(blob);
   arq.setSharing(DriveApp.Access.ANYONE_WITH_LINK,
     DriveApp.Permission.VIEW);
-  return { ok: true, id: b.id, fileId: arq.getId(), link: arq.getUrl() };
+  return { ok: true, id: b.id, fileId: arq.getId(), link: arq.getUrl(), pastaId: pasta.getId() };
 }
 
 function excluirLigacao(b) {
@@ -445,8 +463,9 @@ function excluirLigacao(b) {
             <h3>2. Conectar o Google (Planilha + Drive)</h3>
             <label class="f" for="cfgGasUrl">URL do Web App (Apps Script)</label>
             <input type="text" id="cfgGasUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" />
-            <label class="f" for="cfgDriveId">ID da pasta do Google Drive (áudios)</label>
-            <input type="text" id="cfgDriveId" placeholder="Trecho depois de /folders/ no link da pasta" autocomplete="off" />
+            <label class="f" for="cfgDriveId">ID da pasta do Google Drive (áudios) — opcional</label>
+            <input type="text" id="cfgDriveId" placeholder="Opcional — pode deixar em branco" autocomplete="off" />
+            <p class="hint">Opcional — se deixar em branco, o site cria a pasta sozinho no Drive da conta do Google conectada; ninguém que envia gravação precisa de permissão nenhuma.</p>
             <label class="f" for="cfgSheetId">ID da planilha (Google Sheets)</label>
             <input type="text" id="cfgSheetId" placeholder="Trecho depois de /d/ no link da planilha" autocomplete="off" />
             <div class="row" style="margin-top:14px">
@@ -788,10 +807,13 @@ function excluirLigacao(b) {
       function send(){
         return fetch(cfg.gasUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) })
           .then(function(r){ return r.json().catch(function(){ return null; }); })
-          .then(function(res){ if(res && res.audioLink && res.audioLink !== call.audioUrl){ call.audioUrl = res.audioLink; persist(); renderList(); } if(res && res.audioError){ showAudioUploadWarning(); } return true; })
+          .then(function(res){ if(res && res.pastaId && res.pastaId !== cfg.driveFolderId){ cfg.driveFolderId = res.pastaId; GAS_DRIVE_FOLDER_ID = res.pastaId; try { var sv = JSON.parse(localStorage.getItem(LS_CFG) || "null") || {}; sv.gasUrl = cfg.gasUrl; sv.driveFolderId = res.pastaId; sv.sheetId = cfg.sheetId; localStorage.setItem(LS_CFG, JSON.stringify(sv)); } catch(e){} var di = $("cfgDriveId"); if(di && !di.value) di.value = res.pastaId; } if(res && res.audioLink && res.audioLink !== call.audioUrl){ call.audioUrl = res.audioLink; persist(); renderList(); } if(res && res.audioError){ showAudioUploadWarning(); } return true; })
           .catch(function(){ return false; });
       }
-      if(call.audioUrl || !cfg.driveFolderId) return send();
+      /* Tenta enviar o áudio sempre que houver áudio, mesmo sem ID de
+         pasta configurado: o servidor (Apps Script) cria a pasta
+         sozinho no Drive da conta dona do script. */
+      if(call.audioUrl) return send();
       var getBlob = blobOpt ? Promise.resolve(blobOpt) : idbGet(call.id);
       return getBlob.then(function(blob){
         if(!blob) return send();
