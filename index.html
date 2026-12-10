@@ -1337,9 +1337,13 @@ function excluirLigacao(b) {
       var viaPage = function(){ return loadWhisperInPage(modelId).then(function(pipe){ whisperPipeViaWorker = false; return pipe; }); };
       whisperPipePromise = whisperUsePage ? viaPage() : Promise.resolve().then(function(){ return loadWhisperInWorker(modelId); })
         .then(function(pipe){ whisperPipeViaWorker = true; return pipe; }, function(err){
-          if(!(err && err.workerFailed)) throw err;
-          /* o navegador não aceitou o worker: usa a página, como antes */
-          whisperUsePage = true; return viaPage();
+          if(!(err && (err.workerFailed || err.libFailed))) throw err;
+          /* O navegador não aceitou o worker, ou a biblioteca não carregou
+             dentro dele (navegador antigo pode não importar módulo em
+             worker): fecha o worker e usa a página, como antes. Lá as
+             fontes são tentadas de novo; se nenhuma responder, aparece o
+             aviso de sempre. */
+          whisperUsePage = true; stopWhisperWorker("a transcrição passou para a página"); return viaPage();
         });
       whisperPipePromise.catch(function(){ whisperPipePromise = null; whisperPipeModel = null; whisperPipeViaWorker = false; });
       return whisperPipePromise;
