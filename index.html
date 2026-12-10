@@ -106,6 +106,7 @@
         background:var(--surface2); font-size:.93rem; text-align:left; }
       .transcribe-status.error{ background:var(--bad-soft); border-color:transparent; }
       .transcribe-status.done{ background:var(--good-soft); border-color:transparent; }
+      .short-warn,.local-warn{ border:1px solid var(--warn); background:var(--warn-soft); color:var(--ink); border-radius:12px; padding:13px 15px; margin:0 0 14px; font-size:.95rem; line-height:1.5; }
       .ts-bar{ height:8px; border-radius:99px; background:var(--surface); border:1px solid var(--line); overflow:hidden; margin-top:9px; }
       .ts-bar i{ display:block; height:100%; width:0; background:var(--accent); border-radius:99px; transition:width .25s; }
       .ts-bar.indet i{ width:40% !important; animation:tsIndet 1.1s ease-in-out infinite alternate; }
@@ -268,6 +269,7 @@
               <div class="grow"><label class="f" for="fltSearch">Buscar cliente</label><input type="text" id="fltSearch" placeholder="Nome do cliente…" /></div>
             </div>
           </div>
+          <div class="local-warn" id="localSaveWarn" role="alert" hidden>⚠️ <strong>Ligação salva só neste aparelho.</strong> Ela <strong>não foi para a Planilha Google nem para o Drive</strong>. Para enviar, confira a conexão do Google na aba <strong>Configurações</strong> e atualize a página — com o Google conectado, as próximas ligações sobem automaticamente.</div>
           <div class="card" id="callListCard"><div id="callList"></div></div>
         </section>
 
@@ -489,6 +491,14 @@ function excluirLigacao(b) {
     function norm(s){ return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
     function countHits(text, words){ var t = norm(text), n = 0; words.forEach(function(w){ var i = t.indexOf(norm(w)); while(i !== -1){ n++; i = t.indexOf(norm(w), i + 1); } }); return n; }
     function hasAny(text, words){ return countHits(text, words) > 0; }
+    /* Transcrição com menos de 40 palavras não sustenta uma análise de
+       verdade: a tela mostra o aviso e não apresenta as notas automáticas
+       como se fossem avaliação real da ligação. */
+    function wordCount(text){ var t = String(text || "").trim(); return t ? t.split(/\s+/).filter(function(w){ return w.length; }).length : 0; }
+    function isShortTranscript(text){ return wordCount(text) < 40; }
+    function shortWarnHtml(){ return '<div class="short-warn" role="alert">⚠️ <strong>Transcrição muito curta para uma análise detalhada</strong> — grave uma ligação real ou cole a transcrição completa. Com tão pouco texto não dá para avaliar a conversa: qualquer nota ou texto automático desta tela <strong>não é uma avaliação real</strong> desta ligação.</div>'; }
+    function localWarnHtml(){ return '<div class="local-warn" role="alert">⚠️ <strong>Ligação salva só neste aparelho.</strong> Ela <strong>não foi para a Planilha Google nem para o Drive</strong>. Para enviar, confira a conexão do Google na aba <strong>Configurações</strong> e atualize a página.</div>'; }
+    function showLocalOnlyWarning(){ var b = $("localSaveWarn"); if(b) b.hidden = false; var d = $("detailLocalWarn"); if(d) d.innerHTML = localWarnHtml(); }
     function findSnippet(text, words){ var lines = String(text || "").split(/(?<=[.!?])\s+|\n+/); for(var i = 0; i < lines.length; i++){ if(hasAny(lines[i], words) && lines[i].trim().length > 8) return lines[i].trim().slice(0, 220); } return ""; }
 
     /* ---------------- parâmetros do negócio ----------------
@@ -1009,13 +1019,19 @@ function excluirLigacao(b) {
         paymentStatus: outcome === "fechou" ? "pendente" : "na", frustrateReason: "", frustrateNotes: "", frustrateAnalysis: "", hasAudio: !!pendingBlob, audioUrl: "" };
       calls.unshift(call); persist();
       if(pendingBlob){ idbPut(call.id, pendingBlob); }
-      gasSaveCall(call, pendingBlob);
+      /* Se o Google não estiver conectado — ou o envio para a planilha
+         falhar — a ligação fica só neste aparelho: avisar de forma bem
+         visível, em vez de deixar o usuário achar que foi para a nuvem. */
+      var localOnlySave = !gasOn();
+      var gasPromise = gasSaveCall(call, pendingBlob);
       pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; stampDraftDate();
       $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true;
       $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = "";
       $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece.";
       renderAll(); gotoView("ligacoes"); openCall(call.id);
-      toast(transcript ? "Ligação salva e analisada." : "Ligação salva e analisada (sem transcrição — análise básica gerada).");
+      if(localOnlySave){ showLocalOnlyWarning(); }
+      else if(gasPromise && typeof gasPromise.then === "function"){ gasPromise.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); }
+      toast(localOnlySave ? "Ligação salva só neste aparelho — não foi para a Planilha Google." : (transcript ? "Ligação salva e analisada." : "Ligação salva e analisada (sem transcrição — análise básica gerada)."));
     });
 
     /* ---------------- lista de ligações ---------------- */
@@ -1051,7 +1067,9 @@ function excluirLigacao(b) {
         var g = monthLabel(monthKey(c.dateISO));
         if(g !== lastGroup){ html += '<div class="month-group">' + esc(g) + "</div>"; lastGroup = g; }
         html += '<div class="call-item" data-open="' + c.id + '" role="button" tabindex="0">'
-          + '<div class="score-badge ' + scoreClass(c.overall) + '">' + c.overall.toFixed(1).replace(".", ",") + "<small>NOTA</small></div>"
+          + (isShortTranscript(c.transcript)
+              ? '<div class="score-badge">—<small>SEM NOTA</small></div>'
+              : '<div class="score-badge ' + scoreClass(c.overall) + '">' + c.overall.toFixed(1).replace(".", ",") + "<small>NOTA</small></div>")
           + '<div class="meta"><div class="name">' + esc(c.clientName) + ((c.hasAudio || c.audioUrl) ? ' <span title="Tem gravação">🎧</span>' : "") + '</div>'
           + '<div class="when">' + fmtDate(c.dateISO) + " · duração " + fmtDur(c.durationSec) + '</div>'
           + '<div class="pills">' + outcomePill(c) + payPill(c) + "</div></div></div>";
@@ -1110,7 +1128,7 @@ function excluirLigacao(b) {
       c.transcript = text;
       var res = analyzeCall(text, c.outcome);
       c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
-      persist(); gasSaveCall(c); renderAll();
+      persist(); var gp = gasSaveCall(c); if(gp && typeof gp.then === "function"){ gp.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); } renderAll();
       var dlg = $("callDialog"); if(dlg.open) dlg.close();
       openCall(c.id);
       toast("Transcrição salva — análise atualizada.");
@@ -1154,10 +1172,24 @@ function excluirLigacao(b) {
     function openCall(id){
       var c = calls.find(function(x){ return x.id === id; }); if(!c) return;
       currentCallId = id;
-      var scoreRows = PARAMS.map(function(p){
-        var v = c.scores[p.key] || 0, cls = v >= 7 ? "" : (v >= 5 ? "mid" : "low"), w = Math.max(4, v * 10);
-        return '<div class="score-row"><span class="pname">' + p.name + '</span><span class="bar"><i class="' + cls + '" style="width:' + w + '%"></i></span><span class="pval">' + v.toFixed(1).replace(".", ",") + "</span></div>";
-      }).join("");
+      var shortCall = isShortTranscript(c.transcript);
+      var wc = wordCount(c.transcript);
+      var scoreRows = shortCall
+        ? '<p class="hint" style="margin:0">Notas não geradas: a transcrição tem ' + wc + (wc === 1 ? " palavra" : " palavras") + " — menos que o mínimo de 40 para avaliar a ligação. Grave uma ligação real ou cole a transcrição completa para gerar as notas por parâmetro.</p>"
+        : PARAMS.map(function(p){
+            var v = c.scores[p.key] || 0, cls = v >= 7 ? "" : (v >= 5 ? "mid" : "low"), w = Math.max(4, v * 10);
+            return '<div class="score-row"><span class="pname">' + p.name + '</span><span class="bar"><i class="' + cls + '" style="width:' + w + '%"></i></span><span class="pval">' + v.toFixed(1).replace(".", ",") + "</span></div>";
+          }).join("");
+      var notaPill = shortCall
+        ? '<span class="pill pend">Sem nota — transcrição curta</span>'
+        : '<span class="pill pend">Nota geral: ' + c.overall.toFixed(1).replace(".", ",") + "</span>";
+      var topWarns = (shortCall ? shortWarnHtml() : "") + '<div id="detailLocalWarn">' + ((!c.remote && !gasOn()) ? localWarnHtml() : "") + "</div>";
+      var analysisBody = shortCall
+        ? shortWarnHtml() + '<p style="margin:0">Não há conversa suficiente nesta transcrição para avaliar a ligação — por isso não há veredito, pontos fortes ou pontos a melhorar aqui. Assim que houver uma transcrição completa (gravando uma ligação real ou colando o texto), a análise é gerada de verdade.</p>'
+        : "<p>" + esc(c.analysis.verdict || "") + "</p>"
+          + "<h3 style='margin-top:14px'>✅ O que funcionou bem</h3><ul class='tight'>" + (c.analysis.worked || []).map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>"
+          + "<h3 style='margin-top:14px'>🔧 O que melhorar</h3><ul class='tight'>" + (c.analysis.improve || []).map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>"
+          + "<h3 style='margin-top:14px'>➡️ Próximos passos</h3><ul class='tight'>" + (c.analysis.nextSteps || []).map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>";
       var objHtml = (c.objections || []).map(function(o){
         return '<div class="obj"><span class="tag">' + esc(o.type) + "</span>" + (o.quote ? '<div class="q">“' + esc(o.quote) + '”</div>' : "") + '<div class="r"><strong>Como responder:</strong> ' + esc(o.response) + "</div></div>";
       }).join("");
@@ -1180,12 +1212,10 @@ function excluirLigacao(b) {
       $("callDetail").innerHTML =
         '<div class="row" style="justify-content:space-between"><h3 style="margin:0">' + esc(c.clientName) + '</h3><button type="button" class="btn small ghost" id="btnCloseDlg">✕ Fechar</button></div>'
         + '<p class="hint">' + fmtDate(c.dateISO) + " · duração " + fmtDur(c.durationSec) + (c.clientPhone ? " · " + esc(c.clientPhone) : "") + '</p>'
-        + '<div class="pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">' + outcomePill(c) + payPill(c) + '<span class="pill pend">Nota geral: ' + c.overall.toFixed(1).replace(".", ",") + "</span></div>"
+        + '<div class="pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">' + outcomePill(c) + payPill(c) + notaPill + "</div>"
+        + topWarns
         + '<div class="card" style="box-shadow:none"><h3>Notas por parâmetro</h3>' + scoreRows + "</div>"
-        + '<div class="card" style="box-shadow:none"><h3>Análise geral</h3><p>' + esc(c.analysis.verdict || "") + "</p>"
-        + "<h3 style='margin-top:14px'>✅ O que funcionou bem</h3><ul class='tight'>" + (c.analysis.worked || []).map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>"
-        + "<h3 style='margin-top:14px'>🔧 O que melhorar</h3><ul class='tight'>" + (c.analysis.improve || []).map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>"
-        + "<h3 style='margin-top:14px'>➡️ Próximos passos</h3><ul class='tight'>" + (c.analysis.nextSteps || []).map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul></div>"
+        + '<div class="card" style="box-shadow:none"><h3>Análise geral</h3>' + analysisBody + "</div>"
         + '<div class="card" style="box-shadow:none"><h3>Objeções da chamada e como responder</h3>' + (objHtml || '<p class="hint">Nenhuma objeção registrada.</p>') + "</div>"
         + postSale
         + '<div class="card" style="box-shadow:none"><h3>Gravação e transcrição</h3><div id="audioBox"><p class="hint">' + (c.hasAudio ? "Carregando áudio…" : (c.audioUrl ? "Carregando áudio do Google Drive…" : "Sem áudio salvo nesta ligação (a análise foi feita pela transcrição).")) + '</p></div>'
@@ -1255,6 +1285,7 @@ function excluirLigacao(b) {
       function h(t){ if(y > 262){ doc.addPage(); y = 16; } doc.setFont("helvetica", "bold"); doc.setFontSize(11.5); doc.text(t, L, y); y += 6.5; }
       title("Análise de Atendimento — " + c.clientName);
       body("Data: " + fmtDate(c.dateISO) + "   ·   Duração: " + fmtDur(c.durationSec) + "   ·   Resultado: " + (c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar")) + "   ·   Nota geral: " + c.overall.toFixed(1).replace(".", ","));
+      if(isShortTranscript(c.transcript)) body("AVISO: Transcrição muito curta para uma análise detalhada — grave uma ligação real ou cole a transcrição completa. As notas e textos deste PDF foram gerados com texto insuficiente e NÃO são uma avaliação real desta ligação.");
       if(c.outcome === "fechou") body("Pós-fechamento: " + (c.paymentStatus === "pago" ? "Pago na entrega" : (c.paymentStatus === "frustrado" ? "Frustrado — " + (FRUSTRATE_REASONS[c.frustrateReason] ? FRUSTRATE_REASONS[c.frustrateReason].label : "") : "Aguardando entrega")));
       h("Notas por parâmetro");
       PARAMS.forEach(function(p){ body("• " + p.name + ": " + (c.scores[p.key] || 0).toFixed(1).replace(".", ",") + " / 10"); });
