@@ -712,6 +712,14 @@ function excluirLigacao(b) {
       if(outcome !== "fechou" && c.paymentStatus === "pendente") c.paymentStatus = "na";
       return true;
     }
+    /* Marca, dentro da análise, que o nome e o resultado já passaram pela
+       detecção automática atual (ou foram escolhidos à mão depois dela).
+       Ligações salvas antes não têm a marca e são conferidas sozinhas uma
+       vez (autoCheckSavedCalls); depois disso a ferramenta não mexe mais. */
+    var VERSAO_RESULTADO = 2;
+    function needsAutoCheck(c){
+      return !!(c && c.transcript && String(c.transcript).trim()) && !(c.analysis && c.analysis.versaoResultado >= VERSAO_RESULTADO);
+    }
     /* Data da ligação a partir do nome do arquivo: aceita AAAA-MM-DD,
        DD-MM-AAAA, DD/MM/AAAA (e variações com - _ . /) e AAAAMMDD como
        nos áudios de WhatsApp (AUD-20261209-WA0001.opus). Hora HH:MM ou
@@ -898,7 +906,32 @@ function excluirLigacao(b) {
     function syncFromGoogle(){ if(!gasOn()) return; gasFetchAll().then(function(rows){ if(!rows) { toast("Não consegui ler a planilha — confira a URL do Web App em Configurações."); return; }
       var localById = {}; calls.forEach(function(x){ localById[x.id] = x; });
       rows.forEach(function(r){ var rc = gasRowToCall(r); if(localById[rc.id]){ rc.hasAudio = localById[rc.id].hasAudio; } calls = calls.filter(function(x){ return x.id !== rc.id; }); calls.push(rc); });
-      calls.sort(function(a, b){ return new Date(b.dateISO) - new Date(a.dateISO); }); persist(); renderAll(); toast("Dados sincronizados da Planilha Google."); }); }
+      calls.sort(function(a, b){ return new Date(b.dateISO) - new Date(a.dateISO); }); persist(); renderAll(); toast("Dados sincronizados da Planilha Google."); autoCheckSavedCalls(); }); }
+
+    /* Confere sozinha, uma vez, as ligações salvas antes da detecção atual:
+       preenche o nome quando está vazio e acerta o resultado pela
+       transcrição. A análise só é refeita quando o resultado muda (o texto
+       da análise depende dele). Roda depois de puxar a Planilha, para
+       trabalhar sobre a cópia mais nova, e envia à Planilha uma por vez. */
+    function autoCheckSavedCalls(){
+      var checked = [];
+      calls.forEach(function(c){
+        if(!needsAutoCheck(c)) return;
+        var det = detectNameAndOutcome(c.transcript);
+        if(det.name && isUnnamedCall(c)) c.clientName = det.name;
+        if(applyDetectedOutcomeToCall(c, det.outcome)){
+          var res = analyzeCall(c.transcript, c.outcome);
+          c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
+        } else {
+          c.analysis = c.analysis || {}; c.analysis.versaoResultado = VERSAO_RESULTADO;
+        }
+        checked.push(c);
+      });
+      if(!checked.length) return;
+      persist(); renderAll();
+      checked.reduce(function(p, c){ return p.then(function(){ return gasSaveCall(c); }); }, Promise.resolve());
+      toast(checked.length === 1 ? "1 ligação salva foi conferida sozinha (nome e resultado pela transcrição)." : checked.length + " ligações salvas foram conferidas sozinhas (nome e resultado pela transcrição).");
+    }
 
     /* ---------------- motor de análise ---------------- */
     function analyzeCall(transcript, outcome){
@@ -938,7 +971,7 @@ function excluirLigacao(b) {
       if(!objections.length && t.trim().length >= 40) objections.push({ type: "Nenhuma objeção clara detectada", quote: "", response: "Se o cliente não objetou e mesmo assim não fechou, a objeção ficou escondida. Pergunte direto: \"O que falta para a senhora decidir: o valor, a confiança ou a data do pagamento?\"" });
 
       var alertTxt = alerts.length ? " Atenção: " + alerts.length + (alerts.length === 1 ? " alerta" : " alertas") + " contra o roteiro (" + alerts.map(function(a){ return a.type.toLowerCase(); }).join("; ") + "), que tiram ponto da nota." : "";
-      var analysis = { worked: worked, improve: improve, verdict: "", nextSteps: [], alerts: alerts };
+      var analysis = { worked: worked, improve: improve, verdict: "", nextSteps: [], alerts: alerts, versaoResultado: VERSAO_RESULTADO };
       if(outcome === "fechou"){
         analysis.verdict = "Venda fechada. O que deu certo: " + (worked.length ? worked.slice(0, 2).map(function(w){ return w.split(" — ")[0]; }).join(" e ") : "condução geral da conversa") + "." + alertTxt;
         analysis.nextSteps = ["Mandar o resumo no WhatsApp (kit, valor, forma de pagamento e data de entrega) e só enviar depois do CONFIRMO.", "Conferir endereço completo (número, apartamento, CEP, ponto de referência) e que o próprio cliente vai receber.", "Programar a entrega para a data da aposentadoria ou do salário e ligar 1 dia antes.", "Na mensagem pós-venda: \"Uso embaixo da língua. Não pingar nos olhos.\""];
@@ -1267,7 +1300,7 @@ function excluirLigacao(b) {
         $("fClient").value = det.name;
         var hn = $("fClientDetectHint"); if(hn) hn.hidden = false;
       }
-      if(det.outcome){
+      if(det.outcome && $("fOutcome").dataset.manual !== "1"){
         $("fOutcome").value = det.outcome;
         var ho = $("fOutcomeDetectHint"); if(ho) ho.hidden = false;
       }
@@ -1281,7 +1314,7 @@ function excluirLigacao(b) {
       }
       if(det.outcome){
         var oc = card.querySelector(".b-outcome");
-        if(oc){ oc.value = det.outcome; var ho = card.querySelector(".b-outcome-hint"); if(ho) ho.hidden = false; }
+        if(oc && card.dataset.outcomeManual !== "1"){ oc.value = det.outcome; var ho = card.querySelector(".b-outcome-hint"); if(ho) ho.hidden = false; }
       }
     }
     function stampDraftDate(){
@@ -1335,6 +1368,7 @@ function excluirLigacao(b) {
     function doSaveBatchItem(item, card){
       var transcript = card.querySelector(".b-transcript").value.trim();
       if(transcript){ var dn = detectClientName(transcript); var ci0 = card.querySelector(".b-client"); if(dn && ci0 && !ci0.value.trim()){ ci0.value = dn; var hn0 = card.querySelector(".b-client-hint"); if(hn0) hn0.hidden = false; } }
+      if(transcript && card.dataset.outcomeManual !== "1"){ var do0 = detectOutcome(transcript); var oc0 = card.querySelector(".b-outcome"); if(do0 && oc0) oc0.value = do0; }
       var outcome = card.querySelector(".b-outcome").value;
       var clientName = card.querySelector(".b-client").value.trim() || "Cliente sem nome";
       var phone = card.querySelector(".b-phone").value.trim();
@@ -1459,6 +1493,7 @@ function excluirLigacao(b) {
         if(!batchItems.length){ var bp = $("batchProgress"); if(bp){ bp.hidden = true; bp.textContent = ""; } }
         toast("Cartão removido: " + item.fileName);
       });
+      card.querySelector(".b-outcome").addEventListener("change", function(){ card.dataset.outcomeManual = "1"; });
       card.querySelector(".b-save").addEventListener("click", function(){
         if(item.saved) return;
         var r = doSaveBatchItem(item, card);
@@ -1557,14 +1592,23 @@ function excluirLigacao(b) {
       this.value = "";
     });
     $("btnSaveAllBatch").addEventListener("click", saveAllBatch);
-    $("btnDiscardDraft").addEventListener("click", function(){ pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; $("fOutcome").value = "nao_fechou"; var hn1 = $("fClientDetectHint"); if(hn1) hn1.hidden = true; var ho1 = $("fOutcomeDetectHint"); if(ho1) ho1.hidden = true; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado."; toast("Formulário limpo."); });
+    $("btnDiscardDraft").addEventListener("click", function(){ pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; $("fOutcome").value = "nao_fechou"; $("fOutcome").dataset.manual = ""; var hn1 = $("fClientDetectHint"); if(hn1) hn1.hidden = true; var ho1 = $("fOutcomeDetectHint"); if(ho1) ho1.hidden = true; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado."; toast("Formulário limpo."); });
 
+    $("fOutcome").addEventListener("change", function(){ this.dataset.manual = "1"; });
     $("draftForm").addEventListener("submit", function(ev){
       ev.preventDefault();
       /* A transcrição NUNCA bloqueia o salvar: se estiver vazia (automática
          falhou/demorou e nada foi digitado), salva mesmo assim e a análise
          roda com o que houver — o texto do campo é a fonte oficial. */
       var transcript = $("fTranscript").value.trim();
+      /* Nome e resultado sozinhos também aqui: se o texto foi colado ou
+         editado à mão, a detecção roda de novo. O resultado só fica como
+         está se a pessoa escolheu no campo. */
+      if(transcript){
+        var det0 = detectNameAndOutcome(transcript);
+        if(det0.name && !$("fClient").value.trim()) $("fClient").value = det0.name;
+        if(det0.outcome && $("fOutcome").dataset.manual !== "1") $("fOutcome").value = det0.outcome;
+      }
       var outcome = $("fOutcome").value;
       var res = analyzeCall(transcript, outcome);
       var call = { id: uid(), dateISO: $("fDate").dataset.iso || new Date().toISOString(),
@@ -1581,7 +1625,7 @@ function excluirLigacao(b) {
       var gasPromise = gasSaveCall(call, pendingBlob);
       pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; stampDraftDate();
       $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true;
-      $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; $("fOutcome").value = "nao_fechou";
+      $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; $("fOutcome").value = "nao_fechou"; $("fOutcome").dataset.manual = "";
       var hn2 = $("fClientDetectHint"); if(hn2) hn2.hidden = true; var ho2 = $("fOutcomeDetectHint"); if(ho2) ho2.hidden = true;
       $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece.";
       renderAll(); gotoView("ligacoes"); openCall(call.id);
@@ -1887,7 +1931,7 @@ function excluirLigacao(b) {
         return '<div class="obj"><span class="tag">' + esc(o.type) + "</span>" + (o.quote ? '<div class="q">“' + esc(o.quote) + '”</div>' : "") + '<div class="r"><strong>Como responder:</strong> ' + esc(o.response) + "</div></div>";
       }).join("");
       var noTranscript = !(c.transcript && c.transcript.trim());
-      var showDetectBtn = !noTranscript && isUnnamedCall(c);
+      var showDetectBtn = !noTranscript && isUnnamedCall(c) && needsAutoCheck(c);
       $("callDetail").innerHTML =
         '<div class="row" style="justify-content:space-between"><h3 style="margin:0">' + esc(c.clientName) + '</h3><button type="button" class="btn small ghost" id="btnCloseDlg">✕ Fechar</button></div>'
         + '<p class="hint">' + fmtDate(c.dateISO) + " · duração " + fmtDur(c.durationSec) + (c.clientPhone ? " · " + esc(c.clientPhone) : "") + '</p>'
@@ -2117,6 +2161,7 @@ function excluirLigacao(b) {
     stampDraftDate();
     renderAll();
     syncFromGoogle();
+    if(!gasOn()) autoCheckSavedCalls();
     </script>
   </body>
 </html>
