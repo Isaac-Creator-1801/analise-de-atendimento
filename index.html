@@ -627,6 +627,21 @@ function excluirLigacao(b) {
     function detectClientName(text){
       if(!text || !String(text).trim()) return null;
       var t = String(text);
+      /* Nas ligações do Gabriel o nome da cliente aparece quando ele a chama:
+         "Dona Maria", "Seu José", "Boa tarde, Maria". Procura isso primeiro,
+         só com nome começando em letra maiúscula, para não pegar palavras comuns. */
+      var addressed = [
+        /(?:^|[^A-Za-zÀ-ÖØ-öø-ÿ])(?:[Dd]ona|[Ss]eu|[Ss]enhora|[Ss]enhor|[Ss]ra\.?|[Ss]r\.?)\s+([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]+(?:\s+(?:d[aeo]s?\s+)?[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]+){0,2})/g,
+        /(?:^|[^A-Za-zÀ-ÖØ-öø-ÿ])(?:[Oo]i|[Oo]lá|[Aa]lô|[Bb]om dia|[Bb]oa tarde|[Bb]oa noite),?\s+([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]+)(?=\s*[,!?\.])/g
+      ];
+      for(var a = 0; a < addressed.length; a++){
+        var ra = addressed[a], ma;
+        ra.lastIndex = 0;
+        while((ma = ra.exec(t)) !== null){
+          var nm = cleanNameCandidate(ma[1]);
+          if(nm) return nm;
+        }
+      }
       var patterns = [
         /pode me chamar de\s+([^\.,;!\?\n]+)/gi,
         /o meu nome é\s+([^\.,;!\?\n]+)/gi,
