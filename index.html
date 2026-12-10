@@ -599,7 +599,10 @@ function excluirLigacao(b) {
        A partir da transcrição, tenta identificar o nome do cliente e o
        resultado da ligação. Se não der para identificar com segurança,
        devolve null e quem chama mantém o que já estava — nunca inventa. */
-    var NAME_STOPWORDS = { "gabriel":1, "senhor":1, "senhora":1, "dona":1, "seu":1, "sua":1, "cliente":1, "amigo":1, "amiga":1, "tudo":1, "bem":1, "bom":1, "boa":1, "dia":1, "tarde":1, "noite":1, "oi":1, "ola":1, "alo":1, "obrigado":1, "obrigada":1, "sim":1, "nao":1, "aqui":1, "ele":1, "ela":1, "voce":1, "mora":1, "moro":1, "falo":1, "falando":1, "quero":1, "estou":1, "isso":1, "esse":1, "essa":1, "este":1, "esta":1, "prazer":1, "nome":1, "chamo":1, "ligando":1, "telefone":1, "whatsapp":1, "quem":1, "como":1, "quando":1, "onde":1, "porque":1, "entao":1, "agora":1, "hoje":1, "amanha":1, "doutor":1, "doutora":1, "professor":1, "professora":1, "por":1, "favor":1, "gentileza":1, "ai":1, "viu":1, "anuncio":1, "ligacao":1, "numero":1, "endereco":1, "rua":1 };
+    var NAME_STOPWORDS = { "gabriel":1, "senhor":1, "senhora":1, "dona":1, "seu":1, "sua":1, "cliente":1, "amigo":1, "amiga":1, "tudo":1, "bem":1, "bom":1, "boa":1, "dia":1, "tarde":1, "noite":1, "oi":1, "ola":1, "alo":1, "obrigado":1, "obrigada":1, "sim":1, "nao":1, "aqui":1, "ele":1, "ela":1, "voce":1, "mora":1, "moro":1, "falo":1, "falando":1, "quero":1, "estou":1, "isso":1, "esse":1, "essa":1, "este":1, "esta":1, "prazer":1, "nome":1, "chamo":1, "ligando":1, "telefone":1, "whatsapp":1, "quem":1, "como":1, "quando":1, "onde":1, "porque":1, "entao":1, "agora":1, "hoje":1, "amanha":1, "doutor":1, "doutora":1, "professor":1, "professora":1, "por":1, "favor":1, "gentileza":1, "ai":1, "viu":1, "anuncio":1, "ligacao":1, "numero":1, "endereco":1, "rua":1,
+      /* palavras do pedido e marcas que vêm depois de "seu" ("seu CPF", "seu Pix") */
+      "cpf":1, "cep":1, "rg":1, "cnh":1, "pix":1, "email":1, "e-mail":1, "cartao":1, "boleto":1, "sedex":1, "correios":1, "nervovision":1,
+      "nubank":1, "picpay":1, "bradesco":1, "itau":1, "santander":1, "caixa":1, "inter":1, "instagram":1, "facebook":1, "google":1 };
     function cleanNameCandidate(raw){
       if(!raw) return null;
       var s = String(raw).replace(/["“”'«»()\[\]]/g, " ").trim();
@@ -615,6 +618,8 @@ function excluirLigacao(b) {
           break;
         }
         if(NAME_STOPWORDS[lw]) break;
+        /* sigla toda em maiúsculas (CPF, CEP, RG, INSS...) não é nome */
+        if(w.length <= 5 && w === w.toUpperCase() && w !== w.toLowerCase()) break;
         if(w.length < 2) break;
         if(!/^[A-Za-zÀ-ÖØ-öø-ÿ]/.test(w)) break;
         out.push(w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
@@ -719,6 +724,21 @@ function excluirLigacao(b) {
     var VERSAO_RESULTADO = 2;
     function needsAutoCheck(c){
       return !!(c && c.transcript && String(c.transcript).trim()) && !(c.analysis && c.analysis.versaoResultado >= VERSAO_RESULTADO);
+    }
+    /* A versão antiga deixava "Fechou" sozinha em quase toda ligação. A
+       conferência só desfaz esse "Fechou" quando nada indica venda: nenhum
+       dado do pedido na transcrição (toda venda tem CPF, CEP, endereço,
+       bairro...), pagamento ainda pendente e nenhuma frustração anotada.
+       Resultado escolhido à mão ("Não fechou", "Ficou de retornar") e
+       "Fechou" com qualquer dado do pedido ficam como estão: pode ser venda
+       de verdade com transcrição ruim. Nas 48 ligações do cofre com
+       resultado conhecido, nenhuma venda ficou sem dado do pedido. */
+    function mayUndoOldDefault(c){
+      if(c.outcome !== "fechou") return false;
+      if(c.paymentStatus && c.paymentStatus !== "pendente") return false;
+      if(c.frustrateReason || c.frustrateNotes || c.frustrateAnalysis) return false;
+      var t = norm(c.transcript);
+      return !OUTCOME_DADOS_PEDIDO.some(function(w){ return lastWordIndex(t, w) >= 0; });
     }
     /* Data da ligação a partir do nome do arquivo: aceita AAAA-MM-DD,
        DD-MM-AAAA, DD/MM/AAAA (e variações com - _ . /) e AAAAMMDD como
@@ -909,8 +929,9 @@ function excluirLigacao(b) {
       calls.sort(function(a, b){ return new Date(b.dateISO) - new Date(a.dateISO); }); persist(); renderAll(); toast("Dados sincronizados da Planilha Google."); autoCheckSavedCalls(); }); }
 
     /* Confere sozinha, uma vez, as ligações salvas antes da detecção atual:
-       preenche o nome quando está vazio e acerta o resultado pela
-       transcrição. A análise só é refeita quando o resultado muda (o texto
+       preenche o nome quando está vazio e desfaz o "Fechou" que a versão
+       antiga punha sozinha, só quando nada na ligação indica venda
+       (mayUndoOldDefault). A análise só é refeita quando o resultado muda (o texto
        da análise depende dele). Roda depois de puxar a Planilha, para
        trabalhar sobre a cópia mais nova, e envia à Planilha uma por vez. */
     function autoCheckSavedCalls(){
@@ -919,7 +940,7 @@ function excluirLigacao(b) {
         if(!needsAutoCheck(c)) return;
         var det = detectNameAndOutcome(c.transcript);
         if(det.name && isUnnamedCall(c)) c.clientName = det.name;
-        if(applyDetectedOutcomeToCall(c, det.outcome)){
+        if(mayUndoOldDefault(c) && applyDetectedOutcomeToCall(c, det.outcome)){
           var res = analyzeCall(c.transcript, c.outcome);
           c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
         } else {
@@ -1013,6 +1034,13 @@ function excluirLigacao(b) {
     var recElapsedMs = 0, recSegStart = 0, recTimerInt = null;
     var draftAutoText = ""; /* último texto colocado no campo pela automação */
     var whisperBusy = false, whisperText = "";
+    /* Cada ligação no formulário de gravação é um rascunho com número
+       próprio (draftSeq). A transcrição do áudio guarda o número do
+       rascunho que a começou. Como a tela não trava mais durante a
+       transcrição, dá para salvar e seguir antes de ela terminar: aí o texto
+       vai para a ligação salva (draftSavedCalls), nunca para o formulário,
+       que já é de outra ligação. Rascunho descartado: o texto é ignorado. */
+    var draftSeq = 0, draftTranscribingSeq = -1, draftSavedCalls = {};
     var tsSink = null; /* destino do progresso do Whisper: formulário de gravação (padrão) ou detalhe da ligação */
 
     function recElapsedNow(){ return recElapsedMs + (recState === "recording" ? (Date.now() - recSegStart) : 0); }
@@ -1051,7 +1079,7 @@ function excluirLigacao(b) {
     function startRecording(){
       if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ toast("Este navegador não libera o microfone. Use o Chrome ou envie uma gravação pronta."); return; }
       navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream){
-        recStream = stream; audioChunks = []; finalTranscript = ""; pendingBlob = null; draftAutoText = ""; whisperText = "";
+        recStream = stream; audioChunks = []; finalTranscript = ""; pendingBlob = null; draftAutoText = ""; whisperText = ""; draftSeq++;
         $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true;
         var mime = "";
         if(window.MediaRecorder){
@@ -1335,15 +1363,28 @@ function excluirLigacao(b) {
          modelo antigo para carregar o modelo escolhido. */
       whisperPipePromise = null; whisperPipeModel = modelId; whisperPipeViaWorker = false;
       var viaPage = function(){ return loadWhisperInPage(modelId).then(function(pipe){ whisperPipeViaWorker = false; return pipe; }); };
-      whisperPipePromise = whisperUsePage ? viaPage() : Promise.resolve().then(function(){ return loadWhisperInWorker(modelId); })
-        .then(function(pipe){ whisperPipeViaWorker = true; return pipe; }, function(err){
-          if(!(err && (err.workerFailed || err.libFailed))) throw err;
-          /* O navegador não aceitou o worker, ou a biblioteca não carregou
-             dentro dele (navegador antigo pode não importar módulo em
-             worker): fecha o worker e usa a página, como antes. Lá as
-             fontes são tentadas de novo; se nenhuma responder, aparece o
-             aviso de sempre. */
-          whisperUsePage = true; stopWhisperWorker("a transcrição passou para a página"); return viaPage();
+      var viaWorker = function(){ return loadWhisperInWorker(modelId).then(function(pipe){ whisperPipeViaWorker = true; return pipe; }); };
+      var workerNaoServe = function(err){ return !!(err && (err.workerFailed || err.libFailed)); };
+      whisperPipePromise = whisperUsePage ? viaPage() : Promise.resolve().then(viaWorker).catch(function(err){
+          if(!workerNaoServe(err)) throw err;
+          stopWhisperWorker("a transcrição passou para a página");
+          /* O navegador não aceitou o worker: usa a página, como antes,
+             pelo resto da visita. */
+          if(err.workerFailed){ whisperUsePage = true; return viaPage(); }
+          /* A biblioteca não carregou dentro do worker. Pode ser a internet
+             (caiu ou está lenta) ou um navegador antigo, que não importa
+             módulo em worker. Tenta carregar na página: se lá também não
+             carrega, é a internet — aparece o aviso de sempre e a próxima
+             transcrição volta ao worker. Se carrega, a internet está boa:
+             tenta o worker mais uma vez e só passa para a página se ele
+             falhar de novo (aí era o navegador). Assim uma queda rápida de
+             internet não faz a tela voltar a travar. */
+          return ensureTransformers().then(function(){
+            return viaWorker().catch(function(err2){
+              if(!workerNaoServe(err2)) throw err2;
+              whisperUsePage = true; stopWhisperWorker("a transcrição passou para a página"); return viaPage();
+            });
+          });
         });
       whisperPipePromise.catch(function(){ whisperPipePromise = null; whisperPipeModel = null; whisperPipeViaWorker = false; });
       return whisperPipePromise;
@@ -1375,19 +1416,22 @@ function excluirLigacao(b) {
       });
     }
     function transcribeAudio(blob){
+      var myDraft = draftSeq;
       whisperText = ""; $("btnUseWhisper").hidden = true;
-      whisperBusy = true;
+      whisperBusy = true; draftTranscribingSeq = myDraft;
       tsShow("busy", "Preparando a transcrição do áudio gravado…");
       loadWhisper()
         .then(function(pipe){
-          tsShow("busy", "Transcrevendo o áudio da ligação…");
+          if(myDraft === draftSeq) tsShow("busy", "Transcrevendo o áudio da ligação…");
           return blobToFloat32(blob).then(function(audio){
             return pipe(audio, { language: "portuguese", task: "transcribe", chunk_length_s: 30, stride_length_s: 5 });
           });
         })
         .then(function(out){
-          whisperBusy = false;
+          whisperBusy = false; if(draftTranscribingSeq === myDraft) draftTranscribingSeq = -1;
           var text = ((out && out.text) || "").trim();
+          /* o rascunho já saiu do formulário (salvo, descartado ou outra gravação) */
+          if(myDraft !== draftSeq){ lateDraftTranscript(myDraft, text, null); return; }
           whisperText = text;
           if(!text){
             tsShow("error", "A transcrição automática não reconheceu fala neste áudio (confira se o viva-voz estava ligado e perto do microfone). Digite ou cole a transcrição no campo abaixo — dá para salvar e analisar mesmo assim.");
@@ -1404,7 +1448,8 @@ function excluirLigacao(b) {
           }
         })
         .catch(function(err){
-          whisperBusy = false;
+          whisperBusy = false; if(draftTranscribingSeq === myDraft) draftTranscribingSeq = -1;
+          if(myDraft !== draftSeq){ lateDraftTranscript(myDraft, "", err || new Error("erro desconhecido")); return; }
           if(err && err.libFailed){
             tsShow("error", LIB_FAIL_MSG + " Se houver transcrição ao vivo, ela já está no campo. Para tentar carregar a biblioteca de novo, toque em “Usar a transcrição automática”.");
             $("btnUseWhisper").hidden = false;
@@ -1414,6 +1459,47 @@ function excluirLigacao(b) {
             tsShow("error", "A transcrição automática falhou neste aparelho (" + (err && err.message ? err.message : "erro desconhecido") + "). Digite ou cole a transcrição no campo abaixo — dá para salvar e analisar do mesmo jeito.");
           }
         });
+    }
+    /* A transcrição terminou depois que o rascunho dela saiu do formulário.
+       Se ele foi salvo, o texto vai para a ligação salva, com nome,
+       resultado e análise refeitos como ao salvar — só se o texto dela não
+       foi mudado depois de salvar e ela não está aberta para edição.
+       Rascunho descartado (ou trocado por outra gravação sem salvar): o
+       texto é ignorado. */
+    function lateDraftTranscript(seq, text, err){
+      var saved = draftSavedCalls[seq]; delete draftSavedCalls[seq];
+      /* tira do formulário o andamento que sobrou dessa transcrição */
+      var box = $("transcribeStatus");
+      if(box && !box.hidden && draftTranscribingSeq !== draftSeq && /\bbusy\b/.test(box.className)) box.hidden = true;
+      if(!saved) return;
+      var c = calls.find(function(x){ return x.id === saved.id; });
+      if(!c) return;
+      var qual = isUnnamedCall(c) ? "sem nome" : "de " + c.clientName;
+      if(err || !text){
+        toast(err ? "A transcrição automática da ligação " + qual + " não terminou (" + (err.message || "erro desconhecido") + ") — ela ficou com o texto que já tinha."
+                  : "A transcrição automática não reconheceu fala no áudio da ligação " + qual + " — ela ficou com o texto que já tinha.");
+        return;
+      }
+      if(editingCallId === c.id){
+        toast("A transcrição do áudio da ligação " + qual + " ficou pronta, mas a ligação está aberta para edição — o texto não foi trocado.");
+        return;
+      }
+      if(String(c.transcript || "") !== saved.text){
+        toast("A transcrição do áudio da ligação " + qual + " ficou pronta, mas o texto dela foi mudado depois de salvar — o seu texto foi mantido.");
+        return;
+      }
+      c.transcript = text;
+      var det = detectNameAndOutcome(text);
+      if(det.name && isUnnamedCall(c)) c.clientName = det.name;
+      if(det.outcome && !saved.manual && c.outcome === saved.outcome) applyDetectedOutcomeToCall(c, det.outcome);
+      var res = analyzeCall(text, c.outcome);
+      c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
+      persist(); renderAll();
+      /* espera o primeiro envio (que leva o áudio) terminar, para o áudio não subir duas vezes ao Drive */
+      if(gasOn()) Promise.resolve(saved.saving).then(function(){ return gasSaveCall(c); }).then(function(ok){ if(!ok) showLocalOnlyWarning(); }).catch(function(){});
+      var dlg = $("callDialog");
+      if(dlg && dlg.open && currentCallId === c.id){ dlg.close(); openCall(c.id); }
+      toast("✅ A transcrição do áudio ficou pronta e foi salva na ligação " + (isUnnamedCall(c) ? "sem nome" : "de " + c.clientName) + " — análise atualizada.");
     }
     function applyDetectionToDraft(text){
       if(!text) return;
@@ -1714,7 +1800,7 @@ function excluirLigacao(b) {
       this.value = "";
     });
     $("btnSaveAllBatch").addEventListener("click", saveAllBatch);
-    $("btnDiscardDraft").addEventListener("click", function(){ pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; $("fOutcome").value = "nao_fechou"; $("fOutcome").dataset.manual = ""; var hn1 = $("fClientDetectHint"); if(hn1) hn1.hidden = true; var ho1 = $("fOutcomeDetectHint"); if(ho1) ho1.hidden = true; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado."; toast("Formulário limpo."); });
+    $("btnDiscardDraft").addEventListener("click", function(){ draftSeq++; pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; $("fOutcome").value = "nao_fechou"; $("fOutcome").dataset.manual = ""; var hn1 = $("fClientDetectHint"); if(hn1) hn1.hidden = true; var ho1 = $("fOutcomeDetectHint"); if(ho1) ho1.hidden = true; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado."; toast("Formulário limpo."); });
 
     $("fOutcome").addEventListener("change", function(){ this.dataset.manual = "1"; });
     $("draftForm").addEventListener("submit", function(ev){
@@ -1731,7 +1817,7 @@ function excluirLigacao(b) {
         if(det0.name && !$("fClient").value.trim()) $("fClient").value = det0.name;
         if(det0.outcome && $("fOutcome").dataset.manual !== "1") $("fOutcome").value = det0.outcome;
       }
-      var outcome = $("fOutcome").value;
+      var outcome = $("fOutcome").value, outcomeManual = $("fOutcome").dataset.manual === "1";
       var res = analyzeCall(transcript, outcome);
       var call = { id: uid(), dateISO: $("fDate").dataset.iso || new Date().toISOString(),
         clientName: $("fClient").value.trim() || "Cliente sem nome", clientPhone: $("fPhone").value.trim(),
@@ -1745,6 +1831,11 @@ function excluirLigacao(b) {
          visível, em vez de deixar o usuário achar que foi para a nuvem. */
       var localOnlySave = !gasOn();
       var gasPromise = gasSaveCall(call, pendingBlob);
+      /* A transcrição do áudio ainda está rodando: quando terminar, o texto
+         vai para esta ligação (lateDraftTranscript), não para o formulário. */
+      var stillTranscribing = draftTranscribingSeq === draftSeq;
+      if(stillTranscribing) draftSavedCalls[draftSeq] = { id: call.id, text: transcript, outcome: outcome, manual: outcomeManual, saving: gasPromise };
+      draftSeq++;
       pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; stampDraftDate();
       $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true;
       $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; $("fOutcome").value = "nao_fechou"; $("fOutcome").dataset.manual = "";
@@ -1753,7 +1844,8 @@ function excluirLigacao(b) {
       renderAll(); gotoView("ligacoes"); openCall(call.id);
       if(localOnlySave){ showLocalOnlyWarning(); }
       else if(gasPromise && typeof gasPromise.then === "function"){ gasPromise.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); }
-      toast(localOnlySave ? "Ligação salva só neste aparelho — não foi para a Planilha Google." : (transcript ? "Ligação salva e analisada." : "Ligação salva e analisada (sem transcrição — análise básica gerada)."));
+      toast((localOnlySave ? "Ligação salva só neste aparelho — não foi para a Planilha Google." : (transcript ? "Ligação salva e analisada." : "Ligação salva e analisada (sem transcrição — análise básica gerada)."))
+        + (stillTranscribing ? " A transcrição do áudio ainda está rodando — quando terminar, entra sozinha nesta ligação." : ""));
     });
 
     /* ---------------- lista de ligações ---------------- */
