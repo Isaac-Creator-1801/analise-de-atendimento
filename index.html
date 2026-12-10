@@ -1,0 +1,1359 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>Análise de Atendimento</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <!-- A biblioteca de transcrição (Transformers.js/Whisper) NÃO é carregada aqui:
+         ela é baixada sob demanda pelo código, tentando várias CDNs em sequência,
+         porque o script fixo no cabeçalho falhava sem nova chance em alguns
+         visualizadores (ex.: o do app no iPhone). -->
+    <style>
+      button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2.25rem; }
+      body { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
+
+      :root{
+        --bg:#eef2f0; --surface:#ffffff; --surface2:#f4f7f5; --ink:#13211a; --muted:#5a6d62;
+        --line:#d8e2dc; --accent:#0d7a4c; --accent-dark:#0a5c3a; --accent-soft:#e2f2e9;
+        --gold:#b98a12; --warn:#a85b06; --warn-soft:#fdf0dd; --bad:#b3261e; --bad-soft:#fbe7e5;
+        --good:#0d7a4c; --good-soft:#e2f2e9;
+        --shadow:0 1px 3px rgba(16,42,30,.08), 0 8px 24px rgba(16,42,30,.06);
+        --radius:14px;
+      }
+      @media (prefers-color-scheme: dark){
+        :root{
+          --bg:#0c1310; --surface:#151e19; --surface2:#1b2620; --ink:#e9f1ec; --muted:#9db3a6;
+          --line:#2a3a31; --accent:#2fbf7f; --accent-dark:#2fbf7f; --accent-soft:#173528;
+          --gold:#e0aa2e; --warn:#e79a3c; --warn-soft:#3a2a12; --bad:#f0837c; --bad-soft:#3d1d1a;
+          --good:#2fbf7f; --good-soft:#173528;
+          --shadow:0 1px 3px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.3);
+        }
+      }
+      *{ box-sizing:border-box; }
+      html{ -webkit-text-size-adjust:100%; }
+      body{ margin:0; background:var(--bg); color:var(--ink);
+        font-family:"Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif; font-size:16px; line-height:1.5; }
+      h1,h2,h3,.display{ font-family:"Archivo", system-ui, sans-serif; }
+      a{ color:var(--accent-dark); }
+      .wrap{ max-width:1060px; margin:0 auto; padding:0 16px 48px; }
+
+      /* ---------- top bar ---------- */
+      .topbar{ position:sticky; top:0; z-index:40; background:var(--surface); border-bottom:1px solid var(--line); }
+      .topbar-in{ max-width:1060px; margin:0 auto; padding:10px 16px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+      .brand{ font-family:"Archivo",sans-serif; font-weight:800; font-size:1.06rem; letter-spacing:-.01em; display:flex; align-items:center; gap:9px; }
+      .brand .dot{ width:11px; height:11px; border-radius:50%; background:var(--accent); flex:none; }
+      .brand small{ display:block; font-family:"Source Sans 3",sans-serif; font-weight:600; font-size:.72rem; color:var(--muted); letter-spacing:.02em; }
+      .sync-badge{ margin-left:auto; font-size:.78rem; font-weight:700; padding:5px 11px; border-radius:999px; border:1px solid var(--line); background:var(--surface2); color:var(--muted); }
+      .sync-badge.on{ background:var(--accent-soft); color:var(--accent-dark); border-color:transparent; }
+      nav.tabs{ display:flex; gap:6px; flex-wrap:wrap; width:100%; }
+      nav.tabs button{ flex:1 1 auto; min-height:44px; border:1px solid var(--line); background:var(--surface2); color:var(--ink);
+        border-radius:10px; font:600 .92rem "Source Sans 3",sans-serif; padding:8px 10px; cursor:pointer; }
+      nav.tabs button.active{ background:var(--accent); border-color:var(--accent); color:#fff; }
+      @media (prefers-color-scheme: dark){ nav.tabs button.active{ color:#08130d; } }
+
+      main{ padding-top:20px; }
+      .view{ display:none; }
+      .view.active{ display:block; }
+      .view h2{ font-size:1.45rem; margin:0 0 4px; letter-spacing:-.01em; }
+      .view .sub{ color:var(--muted); margin:0 0 18px; }
+
+      .card{ background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:18px; margin-bottom:16px; }
+      .card h3{ margin:0 0 10px; font-size:1.05rem; }
+      .grid2{ display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+      .grid3{ display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
+      @media (max-width:760px){ .grid2,.grid3{ grid-template-columns:1fr; } }
+
+      label.f{ display:block; font-weight:700; font-size:.86rem; margin:12px 0 5px; }
+      input[type=text], input[type=tel], input[type=date], select, textarea{
+        width:100%; padding:9px 11px; border:1px solid var(--line); border-radius:10px; background:var(--surface);
+        color:var(--ink); font:400 .95rem "Source Sans 3",sans-serif; }
+      textarea{ min-height:110px; resize:vertical; }
+      .row{ display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+      .row > *{ flex:0 1 auto; }
+      .grow{ flex:1 1 180px !important; }
+
+      .btn{ display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; padding:9px 18px;
+        border-radius:11px; border:1px solid var(--line); background:var(--surface2); color:var(--ink);
+        font:700 .95rem "Source Sans 3",sans-serif; cursor:pointer; text-decoration:none; }
+      .btn.primary{ background:var(--accent); border-color:var(--accent); color:#fff; }
+      @media (prefers-color-scheme: dark){ .btn.primary{ color:#08130d; } }
+      .btn.danger{ background:var(--bad); border-color:var(--bad); color:#fff; }
+      .btn.ghost{ background:transparent; }
+      .btn.small{ min-height:38px; padding:6px 13px; font-size:.87rem; }
+      .btn:disabled{ opacity:.5; cursor:not-allowed; }
+
+      /* ---------- recorder ---------- */
+      .rec-zone{ text-align:center; padding:26px 16px 20px; }
+      .rec-btn{ width:118px; height:118px; border-radius:50%; border:none; cursor:pointer; margin:6px auto 10px;
+        background:var(--bad); color:#fff; font:800 .95rem "Archivo",sans-serif; display:flex; flex-direction:column;
+        align-items:center; justify-content:center; gap:3px; box-shadow:0 10px 26px rgba(179,38,30,.35); }
+      .rec-btn .mic{ font-size:1.7rem; line-height:1; }
+      .rec-btn.recording{ animation:pulse 1.4s ease-in-out infinite; background:var(--bad); }
+      .rec-btn.idle{ background:var(--accent); box-shadow:0 10px 26px rgba(13,122,76,.3); }
+      @keyframes pulse{ 0%,100%{ transform:scale(1);} 50%{ transform:scale(1.055);} }
+      @media (prefers-reduced-motion: reduce){ .rec-btn.recording{ animation:none; } }
+      .rec-timer{ font:800 2rem "Archivo",sans-serif; font-variant-numeric:tabular-nums; }
+      .rec-status{ color:var(--muted); font-weight:600; }
+      .live-transcript{ text-align:left; background:var(--surface2); border:1px dashed var(--line); border-radius:10px;
+        padding:12px 14px; min-height:64px; margin-top:14px; white-space:pre-wrap; font-size:.95rem; }
+      .rec-controls{ display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:16px; }
+      .rec-controls .btn{ flex:1 1 110px; max-width:190px; }
+      .transcribe-status{ border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:12px 0 2px;
+        background:var(--surface2); font-size:.93rem; text-align:left; }
+      .transcribe-status.error{ background:var(--bad-soft); border-color:transparent; }
+      .transcribe-status.done{ background:var(--good-soft); border-color:transparent; }
+      .ts-bar{ height:8px; border-radius:99px; background:var(--surface); border:1px solid var(--line); overflow:hidden; margin-top:9px; }
+      .ts-bar i{ display:block; height:100%; width:0; background:var(--accent); border-radius:99px; transition:width .25s; }
+      .ts-bar.indet i{ width:40% !important; animation:tsIndet 1.1s ease-in-out infinite alternate; }
+      @keyframes tsIndet{ from{ margin-left:0; } to{ margin-left:60%; } }
+      @media (prefers-reduced-motion: reduce){ .ts-bar.indet i{ animation:none; } }
+      .hint{ font-size:.86rem; color:var(--muted); }
+      .hint strong{ color:var(--ink); }
+
+      /* ---------- stats / dashboard ---------- */
+      .stat{ text-align:left; }
+      .stat .num{ font:800 1.9rem "Archivo",sans-serif; letter-spacing:-.02em; }
+      .stat .lbl{ color:var(--muted); font-weight:600; font-size:.85rem; }
+      table{ width:100%; border-collapse:collapse; font-size:.93rem; }
+      th,td{ text-align:left; padding:8px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+      th{ font-size:.78rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+      .stack-table td::before{ content:none; }
+      @media (max-width:640px){
+        .stack-table thead{ display:none; }
+        .stack-table tr{ display:block; padding:8px 0; border-bottom:1px solid var(--line); }
+        .stack-table td{ display:flex; justify-content:space-between; gap:14px; border-bottom:none; padding:4px 2px; }
+        .stack-table td::before{ content:attr(data-l); font-weight:700; color:var(--muted); font-size:.8rem; }
+      }
+      .pill{ display:inline-block; padding:2px 10px; border-radius:999px; font-size:.78rem; font-weight:700; white-space:nowrap; }
+      .pill.win{ background:var(--good-soft); color:var(--accent-dark); }
+      .pill.loss{ background:var(--bad-soft); color:var(--bad); }
+      .pill.pend{ background:var(--warn-soft); color:var(--warn); }
+      .pill.paid{ background:var(--good-soft); color:var(--accent-dark); }
+      .pill.frust{ background:var(--bad-soft); color:var(--bad); }
+
+      /* ---------- call list ---------- */
+      .call-item{ display:flex; gap:14px; align-items:flex-start; padding:14px 0; border-bottom:1px solid var(--line); cursor:pointer; }
+      .call-item:last-child{ border-bottom:none; }
+      .score-badge{ flex:none; width:56px; height:56px; border-radius:14px; display:flex; flex-direction:column; align-items:center; justify-content:center;
+        font:800 1.15rem "Archivo",sans-serif; background:var(--surface2); border:1px solid var(--line); }
+      .score-badge small{ font:600 .6rem "Source Sans 3",sans-serif; color:var(--muted); letter-spacing:.06em; }
+      .score-badge.hi{ background:var(--good-soft); border-color:transparent; }
+      .score-badge.lo{ background:var(--bad-soft); border-color:transparent; }
+      .call-item .meta{ flex:1; min-width:0; }
+      .call-item .meta .name{ font-weight:700; font-size:1rem; }
+      .call-item .meta .when{ color:var(--muted); font-size:.85rem; }
+      .call-item .pills{ display:flex; gap:6px; flex-wrap:wrap; margin-top:5px; }
+
+      /* ---------- analysis ---------- */
+      .score-row{ display:grid; grid-template-columns:170px 1fr 44px; gap:10px; align-items:center; padding:7px 0; border-bottom:1px solid var(--line); }
+      .score-row:last-child{ border-bottom:none; }
+      .score-row .pname{ font-weight:600; font-size:.92rem; }
+      .bar{ height:10px; border-radius:99px; background:var(--surface2); border:1px solid var(--line); overflow:hidden; }
+      .bar i{ display:block; height:100%; background:var(--accent); border-radius:99px; }
+      .bar i.mid{ background:var(--gold); } .bar i.low{ background:var(--bad); }
+      .score-row .pval{ font:800 1rem "Archivo",sans-serif; text-align:right; }
+      @media (max-width:560px){ .score-row{ grid-template-columns:120px 1fr 38px; } }
+      ul.tight{ margin:6px 0 6px 18px; padding:0; } ul.tight li{ margin-bottom:5px; }
+      .obj{ border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:10px; background:var(--surface2); }
+      .obj .q{ font-style:italic; color:var(--muted); }
+      .obj .r{ margin-top:6px; }
+      .obj .tag{ font:700 .72rem "Archivo",sans-serif; letter-spacing:.05em; text-transform:uppercase; color:var(--accent-dark); }
+      .transcript-box{ background:var(--surface2); border:1px solid var(--line); border-radius:10px; padding:13px 15px; white-space:pre-wrap; font-size:.94rem; max-height:340px; overflow:auto; }
+      .empty{ text-align:center; padding:34px 16px; color:var(--muted); }
+      .empty .big{ font:700 1.1rem "Archivo",sans-serif; color:var(--ink); margin-bottom:4px; }
+      dialog{ border:1px solid var(--line); border-radius:16px; background:var(--surface); color:var(--ink); max-width:640px; width:calc(100% - 28px); padding:0; }
+      dialog::backdrop{ background:rgba(5,15,10,.55); }
+      .dlg-in{ padding:20px; max-height:82vh; overflow:auto; }
+      .dlg-in h3{ margin-top:0; }
+      code, pre.code{ font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:.8rem; }
+      pre.code{ background:var(--surface2); border:1px solid var(--line); border-radius:10px; padding:12px; overflow:auto; white-space:pre-wrap; }
+      .toast{ position:fixed; left:50%; transform:translateX(-50%); bottom:calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 18px);
+        background:var(--ink); color:var(--bg); padding:11px 18px; border-radius:999px; font-weight:700; font-size:.9rem; z-index:99;
+        box-shadow:var(--shadow); opacity:0; pointer-events:none; transition:opacity .25s; max-width:92vw; text-align:center; }
+      .toast.show{ opacity:1; }
+      .filters{ display:flex; gap:10px; flex-wrap:wrap; }
+      .filters > *{ flex:1 1 130px; }
+      .month-group{ font:800 .8rem "Archivo",sans-serif; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:20px 0 2px; }
+      .sr-only{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-in">
+        <div class="brand"><span class="dot" aria-hidden="true"></span><span>Análise de Atendimento<small>Gravação, transcrição e análise das ligações do Gabriel</small></span></div>
+        <span class="sync-badge" id="syncBadge">Modo local (neste aparelho)</span>
+        <nav class="tabs" aria-label="Seções">
+          <button type="button" data-view="gravar" class="active">🎙️ Gravar</button>
+          <button type="button" data-view="ligacoes">Ligações</button>
+          <button type="button" data-view="dashboard">Dashboard</button>
+          <button type="button" data-view="aprendizado">Aprendizado</button>
+          <button type="button" data-view="config">Configurações</button>
+        </nav>
+      </div>
+    </header>
+
+    <div class="wrap">
+      <main>
+        <!-- ============ GRAVAR ============ -->
+        <section class="view active" id="view-gravar">
+          <h2>Gravar a ligação</h2>
+          <p class="sub">Aperte gravar antes de ligar, coloque o celular no <strong>viva-voz</strong> perto do microfone e fale normalmente. Ao parar, o site transcreve o <strong>áudio gravado</strong> automaticamente, aqui mesmo no aparelho, e a transcrição aparece no formulário antes de salvar.</p>
+
+          <div class="card rec-zone">
+            <div class="rec-timer" id="recTimer">00:00</div>
+            <button type="button" class="rec-btn idle" id="btnRecord" aria-label="Iniciar ou parar a gravação">
+              <span class="mic" aria-hidden="true">🎙️</span><span id="recBtnLabel">GRAVAR</span>
+            </button>
+            <div class="rec-status" id="recStatus">Pronto para gravar</div>
+            <div class="rec-controls" role="group" aria-label="Controles da gravação">
+              <button type="button" class="btn" id="btnPause" disabled>⏸ Pausar</button>
+              <button type="button" class="btn" id="btnResume" disabled>▶ Continuar</button>
+              <button type="button" class="btn danger" id="btnStop" disabled>⏹ Parar</button>
+            </div>
+            <div class="live-transcript" id="liveTranscript" aria-live="polite">A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado.</div>
+            <p class="hint"><strong>Parar</strong> encerra a gravação e já começa a transcrever o áudio. <strong>Pausar</strong> segura a gravação mantendo o que já foi gravado, e <strong>Continuar</strong> retoma de onde parou. Se a transcrição automática falhar neste aparelho, grave normalmente e depois cole ou digite a transcrição no formulário abaixo — dá para salvar e analisar do mesmo jeito.</p>
+          </div>
+
+          <div class="card">
+            <h3>Ou envie uma gravação que já existe</h3>
+            <p class="hint">Se a ligação foi gravada por outro aplicativo, envie o arquivo de áudio aqui: o site tenta transcrever o áudio automaticamente. Se não conseguir, cole a transcrição (ou um resumo fiel da conversa) no campo de transcrição do formulário.</p>
+            <input type="file" id="fileAudio" accept="audio/*" />
+          </div>
+
+          <form class="card" id="draftForm">
+            <h3>Dados da ligação</h3>
+            <p class="hint" style="margin-top:0">Ao parar a gravação ou enviar um áudio, os dados caem aqui. Também dá para preencher tudo manualmente: cole a transcrição, escolha o resultado e salve para gerar a análise.</p>
+            <div class="grid2">
+              <div><label class="f" for="fClient">Nome do cliente</label><input type="text" id="fClient" placeholder="Ex.: José Queiroz" autocomplete="off" /></div>
+              <div><label class="f" for="fPhone">WhatsApp do cliente</label><input type="tel" id="fPhone" placeholder="Ex.: (84) 99999-0000" autocomplete="off" /></div>
+            </div>
+            <div class="grid2">
+              <div><label class="f" for="fDate">Data e hora</label><input type="text" id="fDate" readonly /></div>
+              <div><label class="f" for="fOutcome">Resultado da ligação</label>
+                <select id="fOutcome">
+                  <option value="fechou">✅ Fechou a venda</option>
+                  <option value="nao_fechou">❌ Não fechou</option>
+                  <option value="retorno">🔁 Ficou de retornar / pensar</option>
+                </select>
+              </div>
+            </div>
+            <div class="transcribe-status" id="transcribeStatus" hidden>
+              <span id="tsText" role="status">Transcrevendo o áudio…</span>
+              <div class="ts-bar" id="tsBar" hidden><i id="tsBarFill"></i></div>
+              <button type="button" class="btn small" id="btnUseWhisper" hidden style="margin-top:9px">Usar a transcrição automática</button>
+            </div>
+            <label class="f" for="fTranscript">Transcrição da conversa</label>
+            <textarea id="fTranscript" placeholder="A transcrição automática entra aqui assim que você parar de gravar. Você pode corrigir, completar ou colar a transcrição de outro aplicativo."></textarea>
+            <p class="hint">A análise é gerada a partir da transcrição: notas por parâmetro, o que funcionou, o que melhorar, objeções e como respondê-las. Se a transcrição automática falhar ou demorar, edite ou cole o texto aqui e salve mesmo assim — a análise usa o texto deste campo.</p>
+            <div class="row" style="margin-top:14px">
+              <button type="submit" class="btn primary">Salvar e analisar</button>
+              <button type="button" class="btn ghost" id="btnDiscardDraft">Limpar formulário</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- ============ LIGAÇÕES ============ -->
+        <section class="view" id="view-ligacoes">
+          <h2>Ligações salvas</h2>
+          <p class="sub">Organizadas por ano, mês e dia. Toque numa ligação para ver a análise completa, ouvir ou baixar a gravação e registrar o pós-fechamento.</p>
+          <div class="card">
+            <div class="filters">
+              <div><label class="f" for="fltYear">Ano</label><select id="fltYear"><option value="">Todos</option></select></div>
+              <div><label class="f" for="fltMonth">Mês</label><select id="fltMonth"><option value="">Todos</option></select></div>
+              <div><label class="f" for="fltOutcome">Resultado</label><select id="fltOutcome"><option value="">Todos</option><option value="fechou">Fechou</option><option value="nao_fechou">Não fechou</option><option value="retorno">Retorno</option></select></div>
+              <div class="grow"><label class="f" for="fltSearch">Buscar cliente</label><input type="text" id="fltSearch" placeholder="Nome do cliente…" /></div>
+            </div>
+          </div>
+          <div class="card" id="callListCard"><div id="callList"></div></div>
+        </section>
+
+        <!-- ============ DASHBOARD ============ -->
+        <section class="view" id="view-dashboard">
+          <h2>Dashboard comparativo</h2>
+          <p class="sub">Melhores e piores ligações, evolução mês a mês e o resultado do pós-fechamento (pagamento na entrega).</p>
+          <div id="dashContent"></div>
+        </section>
+
+        <!-- ============ APRENDIZADO ============ -->
+        <section class="view" id="view-aprendizado">
+          <h2>Aprendizado acumulado</h2>
+          <p class="sub">A cada ligação salva, a ferramenta cruza os dados e atualiza o que está funcionando, as objeções mais frequentes e onde o atendimento mais perde nota.</p>
+          <div id="learnContent"></div>
+        </section>
+
+        <!-- ============ CONFIG ============ -->
+        <section class="view" id="view-config">
+          <h2>Configurações e banco de dados</h2>
+          <p class="sub">Hoje os dados ficam salvos neste aparelho (navegador). Para o Isaac e o Gabriel verem <strong>as mesmas ligações em qualquer celular</strong>, conecte o Google gratuito: cada ligação vira uma linha na <strong>Planilha Google</strong> e o áudio vai para uma pasta do <strong>Google Drive</strong> (15 GB grátis), com o link guardado na planilha. Sem mensalidade.</p>
+
+          <div class="card">
+            <h3>1. Criar o backend no Google (Apps Script)</h3>
+            <ol style="margin:6px 0 10px 18px; padding:0">
+              <li>Crie uma <strong>Planilha Google</strong> nova em <strong>sheets.google.com</strong>.</li>
+              <li>Na planilha, abra <strong>Extensões → Apps Script</strong>, apague o conteúdo do editor, cole o código abaixo e salve.</li>
+              <li>No editor do Apps Script, rode a função <strong>instalar</strong> uma vez e autorize o acesso — ela cria a aba “Ligacoes” com os cabeçalhos (data, cliente, transcrição, notas, resultado, objeções, pagamento e link do áudio).</li>
+              <li>Clique em <strong>Implantar → Nova implantação → App da Web</strong>: “Executar como: Eu” e “Quem tem acesso: Qualquer pessoa”. Copie a <strong>URL do Web App</strong> (termina em <code>/exec</code>).</li>
+              <li>Crie uma <strong>pasta no Google Drive</strong> para os áudios e copie o <strong>ID da pasta</strong> — é o trecho depois de <code>/folders/</code> no link da pasta.</li>
+              <li>Copie também o <strong>ID da planilha</strong> — o trecho depois de <code>/d/</code> no link da planilha.</li>
+              <li>Cole os três valores no passo 2 desta página e salve. Pronto: os dois aparelhos passam a ver os mesmos dados.</li>
+            </ol>
+            <pre class="code" id="gasCode">/* ============================================================
+   Análise de Atendimento — backend Google (grátis)
+   Planilha Google = dados | Google Drive = áudios das ligações
+   Cole TODO este código no Apps Script da planilha
+   (Extensões → Apps Script), salve, rode "instalar" uma vez
+   e implante como App da Web (acesso: qualquer pessoa).
+   ============================================================ */
+
+var ABA = "Ligacoes";
+var CABECALHO = ["id", "data", "cliente", "telefone", "duracao_seg",
+  "transcricao", "resultado", "nota_geral", "notas_parametros",
+  "objecoes", "analise", "pagamento", "motivo_frustracao",
+  "obs_frustracao", "analise_frustracao", "audio_link"];
+
+function instalar() { aba_(); }
+
+function aba_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(ABA);
+  if (!sh) { sh = ss.insertSheet(ABA); sh.appendRow(CABECALHO); }
+  return sh;
+}
+
+function saida_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+/* Lista todas as ligações da planilha (o site lê daqui:
+   Dashboard, comparativo de meses e Aprendizado) */
+function doGet(e) {
+  var sh = aba_();
+  var valores = sh.getDataRange().getValues();
+  var lista = [];
+  for (var i = 1; i &lt; valores.length; i++) {
+    var r = valores[i];
+    if (!r[0]) continue;
+    lista.push({
+      id: String(r[0]), data: String(r[1]), cliente: r[2],
+      telefone: r[3], duracao: r[4], transcricao: r[5],
+      resultado: r[6], nota: r[7], notas: r[8], objecoes: r[9],
+      analise: r[10], pagamento: r[11], motivoFrustracao: r[12],
+      obsFrustracao: r[13], analiseFrustracao: r[14],
+      audioLink: r[15]
+    });
+  }
+  return saida_({ ok: true, ligacoes: lista });
+}
+
+function doPost(e) {
+  var b = JSON.parse(e.postData.contents);
+  if (b.action === "salvarAudio")    return saida_(salvarAudio(b));
+  if (b.action === "excluirLigacao") return saida_(excluirLigacao(b));
+  return saida_(salvarLigacao(b)); // action: "salvarLigacao"
+}
+
+/* Grava a ligação como uma linha na planilha (cria ou atualiza
+   pelo id). Se vier áudio em base64, salva no Drive antes e
+   guarda o link na própria linha. */
+function salvarLigacao(b) {
+  var audioLink = b.audioLink || "";
+  if (b.audioBase64) {
+    var res = salvarAudio(b);
+    if (res.ok) audioLink = res.link;
+  }
+  var linha = [b.id, b.data, b.cliente, b.telefone, b.duracao || 0,
+    b.transcricao, b.resultado, b.nota, b.notas, b.objecoes,
+    b.analise, b.pagamento, b.motivoFrustracao || "",
+    b.obsFrustracao || "", b.analiseFrustracao || "", audioLink];
+  var sh = aba_();
+  var ultima = Math.max(sh.getLastRow(), 1);
+  var ids = sh.getRange(1, 1, ultima, 1).getValues();
+  for (var i = 1; i &lt; ids.length; i++) {
+    if (String(ids[i][0]) === String(b.id)) {
+      if (!audioLink) linha[15] = sh.getRange(i + 1, 16).getValue();
+      sh.getRange(i + 1, 1, 1, linha.length).setValues([linha]);
+      return { ok: true, id: b.id, audioLink: linha[15] };
+    }
+  }
+  sh.appendRow(linha);
+  return { ok: true, id: b.id, audioLink: audioLink };
+}
+
+/* Salva o arquivo de áudio na pasta do Drive e devolve o link */
+function salvarAudio(b) {
+  var pasta = DriveApp.getFolderById(b.pastaId);
+  var bytes = Utilities.base64Decode(b.audioBase64);
+  var blob = Utilities.newBlob(bytes, b.audioMime || "audio/webm",
+    b.audioNome || ("ligacao-" + b.id));
+  var arq = pasta.createFile(blob);
+  arq.setSharing(DriveApp.Access.ANYONE_WITH_LINK,
+    DriveApp.Permission.VIEW);
+  return { ok: true, id: b.id, fileId: arq.getId(), link: arq.getUrl() };
+}
+
+function excluirLigacao(b) {
+  var sh = aba_();
+  var ultima = Math.max(sh.getLastRow(), 1);
+  var ids = sh.getRange(1, 1, ultima, 1).getValues();
+  for (var i = 1; i &lt; ids.length; i++) {
+    if (String(ids[i][0]) === String(b.id)) { sh.deleteRow(i + 1); break; }
+  }
+  return { ok: true, id: b.id };
+}</pre>
+            <button type="button" class="btn small" id="btnCopyGas">Copiar código do Apps Script</button>
+          </div>
+
+          <div class="card">
+            <h3>2. Conectar o Google (Planilha + Drive)</h3>
+            <label class="f" for="cfgGasUrl">URL do Web App (Apps Script)</label>
+            <input type="text" id="cfgGasUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" />
+            <label class="f" for="cfgDriveId">ID da pasta do Google Drive (áudios)</label>
+            <input type="text" id="cfgDriveId" placeholder="Trecho depois de /folders/ no link da pasta" autocomplete="off" />
+            <label class="f" for="cfgSheetId">ID da planilha (Google Sheets)</label>
+            <input type="text" id="cfgSheetId" placeholder="Trecho depois de /d/ no link da planilha" autocomplete="off" />
+            <div class="row" style="margin-top:14px">
+              <button type="button" class="btn primary" id="btnSaveCfg">Salvar e sincronizar</button>
+              <button type="button" class="btn" id="btnClearCfg">Voltar ao modo local</button>
+            </div>
+            <p class="hint" id="cfgStatus"></p>
+          </div>
+
+          <div class="card">
+            <h3>Backup dos dados (exportar / importar)</h3>
+            <p class="hint">Exporte um arquivo JSON com todas as ligações, análises e pós-fechamentos. Serve como backup e para transferir os dados para outro aparelho. As gravações de áudio ficam no aparelho onde foram gravadas e, com o Google conectado, também na pasta do Drive (o link fica guardado na planilha e na tela de detalhes de cada ligação).</p>
+            <div class="row">
+              <button type="button" class="btn" id="btnExport">⬇️ Exportar JSON</button>
+              <label class="btn" for="fileImport" style="cursor:pointer">⬆️ Importar JSON</label>
+              <input type="file" id="fileImport" accept="application/json" class="sr-only" />
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Parâmetros avaliados em cada ligação</h3>
+            <p class="hint">Definidos para o funil da operação: anúncio → WhatsApp → ligação do Gabriel → venda fechada → pagamento na entrega.</p>
+            <div id="paramList"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- ============ DETALHE DA LIGAÇÃO ============ -->
+    <dialog id="callDialog" aria-label="Detalhes da ligação">
+      <div class="dlg-in" id="callDetail"></div>
+    </dialog>
+
+    <div class="toast" id="toast" role="status"></div>
+
+    <script>
+    "use strict";
+    /* =====================================================================
+       CONFIGURAÇÃO DO GOOGLE — Planilha (dados) + Drive (áudios), grátis
+       Backend em Google Apps Script. Preencha pela aba Configurações do
+       site (fica salvo no aparelho) ou direto aqui. Enquanto a URL do
+       Web App estiver vazia, o site usa o armazenamento local do
+       navegador (localStorage + IndexedDB para os áudios) e nada quebra.
+       ===================================================================== */
+    var GAS_URL = "";
+    var GAS_DRIVE_FOLDER_ID = "";
+    var GAS_SHEET_ID = "";
+
+    /* ---------------- utilidades ---------------- */
+    function $(id){ return document.getElementById(id); }
+    function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+    function uid(){ return "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+    function pad(n){ return (n < 10 ? "0" : "") + n; }
+    function fmtDur(sec){ sec = Math.round(sec || 0); return pad(Math.floor(sec / 60)) + ":" + pad(sec % 60); }
+    function fmtDate(iso){ if(!iso) return "—"; var d = new Date(iso); if(isNaN(d)) return iso; return pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + "/" + d.getFullYear() + " · " + pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+    function monthKey(iso){ var d = new Date(iso); return d.getFullYear() + "-" + pad(d.getMonth() + 1); }
+    var MONTHS_PT = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
+    function monthLabel(key){ var p = key.split("-"); return MONTHS_PT[parseInt(p[1], 10) - 1] + " de " + p[0]; }
+    function toast(msg){ var t = $("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(function(){ t.classList.remove("show"); }, 3200); }
+    function download(name, blob){ var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 600); }
+    function norm(s){ return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+    function countHits(text, words){ var t = norm(text), n = 0; words.forEach(function(w){ var i = t.indexOf(norm(w)); while(i !== -1){ n++; i = t.indexOf(norm(w), i + 1); } }); return n; }
+    function hasAny(text, words){ return countHits(text, words) > 0; }
+    function findSnippet(text, words){ var lines = String(text || "").split(/(?<=[.!?])\s+|\n+/); for(var i = 0; i < lines.length; i++){ if(hasAny(lines[i], words) && lines[i].trim().length > 8) return lines[i].trim().slice(0, 220); } return ""; }
+
+    /* ---------------- parâmetros do negócio ----------------
+       Funil: anúncio → WhatsApp → Gabriel liga e fecha → cliente paga na entrega. */
+    var PARAMS = [
+      { key:"abertura", name:"Abertura e rapport", desc:"Cumprimentou, se apresentou e criou conexão antes de falar de produto e preço.",
+        words:["bom dia","boa tarde","boa noite","tudo bem","prazer","meu nome","aqui e o gabriel","gabriel","obrigado pelo contato","me chamou no whatsapp","viu nosso anuncio","viu o anuncio"] },
+      { key:"dor", name:"Descoberta da dor", desc:"Perguntou sobre os sintomas (dor, formigamento, queimação, dormência) e há quanto tempo o cliente sofre com isso.",
+        words:["dor","formigamento","queimacao","dormencia","queima","ha quanto tempo","desde quando","incomoda","sofre","sintoma","pe ","perna","nervo","ciatico","dormindo"] },
+      { key:"produto", name:"Apresentação da solução", desc:"Explicou o NervoVision: o que é, como age no nervo e como é o tratamento com os frascos.",
+        words:["nervovision","frasco","tratamento","capsula","natural","nervo","regenera","vitamina","composicao","tomar","por dia","kit"] },
+      { key:"confianca", name:"Confiança e segurança", desc:"Passou segurança: pagamento só na entrega, garantia, empresa real, sem pagamento adiantado.",
+        words:["pagamento na entrega","so paga quando","paga quando chegar","na entrega","garantia","sem risco","empresa","nota","rastreio","codigo de rastreio","nao precisa pagar agora","pagar nada agora"] },
+      { key:"objecoes", name:"Tratamento de objeções", desc:"Ouviu as objeções (preço, medo, desconfiança, 'vou pensar') e respondeu cada uma sem fugir do assunto.",
+        words:["entendo","compreendo","faz sentido","muita gente","outros clientes","justamente por isso","por isso mesmo","deixa eu te explicar","posso te garantir"] },
+      { key:"urgencia", name:"Urgência e oferta", desc:"Apresentou condição especial com prazo/motivo real para decidir hoje, sem empurrar.",
+        words:["promocao","desconto","hoje","so hoje","ultimas unidades","oferta","frete gratis","metade do preco","condicao especial","enquanto durar"] },
+      { key:"fechamento", name:"Fechamento", desc:"Pediu a venda de forma direta: quantidade de frascos, endereço de entrega e confirmação do pedido.",
+        words:["posso reservar","vou reservar","quantos frascos","seu endereco","endereco de entrega","confirmar o pedido","fechar o pedido","vou gerar seu pedido","passa seu endereco","cep"] },
+      { key:"proximo", name:"Próximo passo pós-ligação", desc:"Combinou o que acontece depois: confirmação no WhatsApp, prazo de entrega e aviso de que o pagamento é na entrega.",
+        words:["whatsapp","vou te mandar","te mando","confirmacao","prazo de entrega","chega em","dias uteis","te aviso","qualquer duvida","me chama"] }
+    ];
+
+    var OBJECTIONS = [
+      { type:"Preço — achou caro", detect:["muito caro","ta caro","caro demais","nao tenho dinheiro","sem dinheiro","nao tenho condicao","valor alto","preco alto"],
+        response:"Reconheça o valor do incômodo: some quanto o cliente já gastou (ou vai gastar) com remédios que só aliviam. Quebre o preço por dia de tratamento (\"sai menos de R$ X por dia\") e lembre que ele só paga quando o produto chegar em casa — sem risco de perder dinheiro." },
+      { type:"Desconfiança / medo de golpe", detect:["golpe","nao confio","medo de comprar","e confiavel","isso existe","empresa de verdade","ja cai em golpe","desconfiado"],
+        response:"Não discuta: valide o medo (\"você tem razão em ter cuidado\") e use a maior prova do funil — o pagamento é só na entrega, em dinheiro ou cartão, depois de conferir o produto. Ofereça enviar a confirmação e o rastreio pelo WhatsApp." },
+      { type:"\"Vou pensar\" / adiar", detect:["vou pensar","preciso pensar","depois eu vejo","mais tarde","outro dia","vou ver e te falo","deixa pra depois","nao e agora"],
+        response:"Pergunte o que exatamente ficou faltando decidir (preço, confiança ou o produto?) — \"pensar\" quase sempre esconde uma dessas três. Resolva esse ponto específico e ofereça reservar o pedido com a condição de hoje, pagando só na entrega." },
+      { type:"Precisa falar com esposo(a)/família", detect:["falar com minha esposa","falar com meu marido","minha mulher","meu esposo","minha filha","meu filho decide","consultar"],
+        response:"Apoie a decisão em família e arme o cliente com os argumentos: dor que ele sente todo dia, pagamento só na entrega e garantia. Combine um horário para retornar com a pessoa junto na ligação, em vez de deixar o retorno solto." },
+      { type:"Dúvida se funciona", detect:["funciona mesmo","sera que funciona","ja tentei de tudo","nada funciona","nao acredito","e verdade isso","funciona de verdade"],
+        response:"Conecte com a dor que ele descreveu na ligação e explique como o NervoVision age no nervo (não é só um analgésico que mascara). Reforce a rede de segurança: ele só paga ao receber e pode avaliar o produto em casa." },
+      { type:"Medo de efeito colateral / remédio", detect:["efeito colateral","faz mal","contraindicacao","tomo remedio","pressao alta","diabetes","pode tomar junto","interacao"],
+        response:"Explique a composição natural e que ele não precisa parar nenhum remédio que já toma. Se a dúvida for médica específica, oriente a mostrar o produto ao médico dele — e use isso como motivo de retorno agendado, não como fim da conversa." },
+      { type:"Quer menos frascos / kit menor", detect:["so um frasco","um frasco so","quero um","comecar com um","testar com um","kit menor","menos frascos"],
+        response:"Mostre a conta do tratamento completo: 1 frasco costuma não cobrir o ciclo que o nervo precisa, e o kit sai mais barato por frasco. Se ele insistir, feche o menor — venda feita com pagamento na entrega vale mais que kit grande perdido — e combine o acompanhamento para a recompra." }
+    ];
+
+    var FRUSTRATE_REASONS = {
+      "recusou_entrega": { label:"Cliente recusou na entrega", analysis:"A recusa na porta costuma nascer na ligação: ou o cliente não entendeu que pagaria na entrega (valor e forma de pagamento), ou comprou no impulso sem convicção. Verifique se o fechamento confirmou valor total, forma de pagamento e quem recebe em casa.", action:"Na próxima: repetir o valor total e a forma de pagamento no fechamento e mandar a confirmação no WhatsApp logo depois da ligação, com valor e prazo." },
+      "nao_estava": { label:"Não estava em casa / não atendeu", analysis:"Falha de logística combinada: faltou alinhar dia, horário e um telefone que atende na entrega. O entregador não insiste muitas vezes.", action:"Na próxima: confirmar melhor dia e horário, pedir um segundo telefone e avisar no WhatsApp no dia da entrega." },
+      "desistiu": { label:"Desistiu antes da entrega", analysis:"Desistência entre a ligação e a entrega indica convicção fraca no fechamento — a objeção real (preço, confiança ou 'vou pensar') provavelmente ficou sem resposta e voltou depois.", action:"Na próxima: antes de desligar, pergunte direto 'ficou alguma dúvida que pode te fazer mudar de ideia?' e trate a resposta na hora." },
+      "financeiro": { label:"Problema financeiro na hora de pagar", analysis:"O cliente queria, mas o dinheiro não fechou no dia. Pode ser desalinhamento entre a data da entrega e o dia do pagamento dele (salário/benefício).", action:"Na próxima: perguntar qual o melhor dia para a entrega cair perto do pagamento dele e reforçar o valor exato que ele precisa separar." },
+      "endereco": { label:"Endereço errado / não localizado", analysis:"Erro de coleta de endereço no fechamento: faltou CEP, número, complemento ou ponto de referência confirmado.", action:"Na próxima: repetir o endereço completo de volta para o cliente confirmar e pedir o CEP antes de encerrar." },
+      "outro": { label:"Outro motivo", analysis:"Motivo fora do padrão: registre os detalhes no campo de observações para o padrão aparecer nas próximas análises.", action:"Na próxima: detalhar o motivo nas observações para a ferramenta aprender com o caso." }
+    };
+
+    /* ---------------- armazenamento local ---------------- */
+    var LS_CALLS = "aa_calls_v2", LS_CFG = "aa_cfg_v2";
+    var calls = [];
+    try { calls = JSON.parse(localStorage.getItem(LS_CALLS) || "[]"); } catch(e){ calls = []; }
+    function persist(){ try { localStorage.setItem(LS_CALLS, JSON.stringify(calls)); } catch(e){ toast("Espaço do navegador cheio — exporte um backup em Configurações."); } }
+
+    /* Áudio no IndexedDB (o localStorage não aguenta arquivos de áudio) */
+    var idb = null;
+    function idbOpen(){ return new Promise(function(res, rej){
+      if(idb) return res(idb);
+      var rq = indexedDB.open("analise-atendimento", 1);
+      rq.onupgradeneeded = function(){ rq.result.createObjectStore("audio"); };
+      rq.onsuccess = function(){ idb = rq.result; res(idb); };
+      rq.onerror = function(){ rej(rq.error); };
+    }); }
+    function idbPut(id, blob){ return idbOpen().then(function(db){ return new Promise(function(res, rej){ var tx = db.transaction("audio", "readwrite"); tx.objectStore("audio").put(blob, id); tx.oncomplete = res; tx.onerror = function(){ rej(tx.error); }; }); }).catch(function(){ /* sem IDB, segue sem áudio salvo */ }); }
+    function idbGet(id){ return idbOpen().then(function(db){ return new Promise(function(res){ var rq = db.transaction("audio").objectStore("audio").get(id); rq.onsuccess = function(){ res(rq.result || null); }; rq.onerror = function(){ res(null); }; }); }).catch(function(){ return null; }); }
+    function idbDel(id){ return idbOpen().then(function(db){ var tx = db.transaction("audio", "readwrite"); tx.objectStore("audio").delete(id); }).catch(function(){}); }
+
+    /* ---------------- Google Apps Script (Planilha + Drive) ---------------- */
+    function getCfg(){ var c = { gasUrl: GAS_URL, driveFolderId: GAS_DRIVE_FOLDER_ID, sheetId: GAS_SHEET_ID };
+      try { var saved = JSON.parse(localStorage.getItem(LS_CFG) || "null");
+        if(saved && saved.gasUrl) c = { gasUrl: saved.gasUrl, driveFolderId: saved.driveFolderId || "", sheetId: saved.sheetId || "" }; } catch(e){}
+      return c; }
+    function gasOn(){ return !!getCfg().gasUrl; }
+    function gasRowToCall(r){
+      function pj(v, fb){ try { var x = (typeof v === "string") ? JSON.parse(v) : v; return (x == null) ? fb : x; } catch(e){ return fb; } }
+      var dISO = r.data || "";
+      if(isNaN(new Date(dISO))) dISO = new Date().toISOString();
+      return { id: String(r.id), dateISO: dISO, clientName: r.cliente || "", clientPhone: r.telefone || "",
+        durationSec: Number(r.duracao) || 0, transcript: r.transcricao || "", outcome: r.resultado || "retorno",
+        overall: Number(r.nota) || 0, scores: pj(r.notas, {}), objections: pj(r.objecoes, []), analysis: pj(r.analise, {}),
+        paymentStatus: r.pagamento || "pendente", frustrateReason: r.motivoFrustracao || "", frustrateNotes: r.obsFrustracao || "",
+        frustrateAnalysis: r.analiseFrustracao || "", audioUrl: r.audioLink || "", hasAudio: false, remote: true };
+    }
+    function blobToB64(blob){ return new Promise(function(res){ var fr = new FileReader();
+      fr.onload = function(){ res(String(fr.result || "").split(",")[1] || ""); };
+      fr.onerror = function(){ res(""); }; fr.readAsDataURL(blob); }); }
+    /* Salva/atualiza a ligação na planilha via Apps Script. Se a ligação
+       tem áudio local e ainda não está no Drive, envia o áudio junto
+       (base64) e guarda o link devolvido pelo Apps Script. */
+    function gasSaveCall(call, blobOpt){
+      if(!gasOn()) return Promise.resolve(false);
+      var cfg = getCfg();
+      var payload = { action: "salvarLigacao", id: call.id, data: call.dateISO, cliente: call.clientName, telefone: call.clientPhone,
+        duracao: call.durationSec || 0, transcricao: call.transcript, resultado: call.outcome, nota: call.overall,
+        notas: JSON.stringify(call.scores || {}), objecoes: JSON.stringify(call.objections || []), analise: JSON.stringify(call.analysis || {}),
+        pagamento: call.paymentStatus, motivoFrustracao: call.frustrateReason || "", obsFrustracao: call.frustrateNotes || "",
+        analiseFrustracao: call.frustrateAnalysis || "", audioLink: call.audioUrl || "", pastaId: cfg.driveFolderId };
+      function send(){
+        return fetch(cfg.gasUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) })
+          .then(function(r){ return r.json().catch(function(){ return null; }); })
+          .then(function(res){ if(res && res.audioLink && res.audioLink !== call.audioUrl){ call.audioUrl = res.audioLink; persist(); renderList(); } return true; })
+          .catch(function(){ return false; });
+      }
+      if(call.audioUrl || !cfg.driveFolderId) return send();
+      var getBlob = blobOpt ? Promise.resolve(blobOpt) : idbGet(call.id);
+      return getBlob.then(function(blob){
+        if(!blob) return send();
+        return blobToB64(blob).then(function(b64){
+          if(b64){ payload.audioBase64 = b64; payload.audioMime = blob.type || "audio/webm";
+            payload.audioNome = "ligacao-" + call.clientName.replace(/\s+/g, "-").toLowerCase() + "-" + call.id + ((blob.type && blob.type.indexOf("mp4") !== -1) ? ".m4a" : ".webm"); }
+          return send();
+        });
+      });
+    }
+    function gasFetchAll(){ if(!gasOn()) return Promise.resolve(null); var cfg = getCfg();
+      var sep = cfg.gasUrl.indexOf("?") === -1 ? "?" : "&";
+      return fetch(cfg.gasUrl + sep + "action=listar")
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(j){ return (j && j.ligacoes) ? j.ligacoes : null; })
+        .catch(function(){ return null; }); }
+    function gasDeleteCall(id){ if(!gasOn()) return;
+      fetch(getCfg().gasUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "excluirLigacao", id: id }) }).catch(function(){}); }
+    function refreshSyncBadge(){ var b = $("syncBadge"); if(gasOn()){ b.textContent = "☁️ Google conectado — Planilha + Drive"; b.classList.add("on"); } else { b.textContent = "Modo local (neste aparelho)"; b.classList.remove("on"); } }
+    function syncFromGoogle(){ if(!gasOn()) return; gasFetchAll().then(function(rows){ if(!rows) { toast("Não consegui ler a planilha — confira a URL do Web App em Configurações."); return; }
+      var localById = {}; calls.forEach(function(x){ localById[x.id] = x; });
+      rows.forEach(function(r){ var rc = gasRowToCall(r); if(localById[rc.id]){ rc.hasAudio = localById[rc.id].hasAudio; } calls = calls.filter(function(x){ return x.id !== rc.id; }); calls.push(rc); });
+      calls.sort(function(a, b){ return new Date(b.dateISO) - new Date(a.dateISO); }); persist(); renderAll(); toast("Dados sincronizados da Planilha Google."); }); }
+
+    /* ---------------- motor de análise ---------------- */
+    function analyzeCall(transcript, outcome){
+      var t = transcript || "";
+      var scores = {}, detail = {};
+      PARAMS.forEach(function(p){
+        var hits = countHits(t, p.words);
+        var base = t.trim().length < 40 ? 2 : 3;
+        var s = Math.min(10, base + hits * 1.6);
+        if(p.key === "dor") s = Math.min(10, s + (t.split("?").length - 1) * 0.7);
+        scores[p.key] = Math.round(s * 10) / 10;
+        detail[p.key] = hits;
+      });
+      var overall = Math.round((PARAMS.reduce(function(a, p){ return a + scores[p.key]; }, 0) / PARAMS.length) * 10) / 10;
+
+      var worked = [], improve = [];
+      PARAMS.forEach(function(p){
+        if(scores[p.key] >= 7) worked.push(p.name + " (" + scores[p.key].toFixed(1).replace(".", ",") + ") — " + p.desc);
+        else if(scores[p.key] <= 4.5) improve.push(p.name + " (" + scores[p.key].toFixed(1).replace(".", ",") + ") — " + p.desc);
+      });
+      if(!worked.length) worked.push("A ligação aconteceu e foi registrada — a base para melhorar é analisar e ajustar os pontos abaixo.");
+      if(!improve.length) improve.push("Nenhum parâmetro crítico. O próximo nível é encurtar o caminho até o fechamento e aumentar o ticket (kit completo).");
+
+      var objections = [];
+      OBJECTIONS.forEach(function(o){ var snip = findSnippet(t, o.detect); if(snip) objections.push({ type: o.type, quote: snip, response: o.response }); });
+      if(!objections.length && t.trim().length >= 40) objections.push({ type: "Nenhuma objeção clara detectada", quote: "", response: "Se o cliente não objetou e mesmo assim não fechou, a objeção ficou escondida. Na próxima, pergunte direto antes de desligar: \"O que te impede de resolver isso hoje?\"" });
+
+      var analysis = { worked: worked, improve: improve, verdict: "", nextSteps: [] };
+      if(outcome === "fechou"){
+        analysis.verdict = "Venda fechada. O que deu certo: " + (worked.length ? worked.slice(0, 2).map(function(w){ return w.split(" — ")[0]; }).join(" e ") : "condução geral da conversa") + ". Repita esse roteiro nas próximas e cuide do pós-fechamento: confirme valor, forma de pagamento e endereço no WhatsApp para o pagamento na entrega não frustrar.";
+        analysis.nextSteps = ["Enviar confirmação no WhatsApp com valor total, forma de pagamento e prazo de entrega.", "Confirmar endereço completo com CEP e quem vai receber.", "Acompanhar a entrega e registrar aqui se o pagamento foi feito ou frustrado."];
+      } else {
+        var weak = PARAMS.filter(function(p){ return scores[p.key] <= 5; }).sort(function(a, b){ return scores[a.key] - scores[b.key]; });
+        var why = weak.length ? "Os pontos mais fracos foram " + weak.slice(0, 2).map(function(p){ return p.name.toLowerCase(); }).join(" e ") + "." : "A condução foi razoável, mas o fechamento não foi pedido com força suficiente.";
+        var objWhy = objections.length && objections[0].quote ? " A objeção central foi: " + objections[0].type.toLowerCase() + "." : "";
+        analysis.verdict = "Venda não fechada. " + why + objWhy;
+        analysis.nextSteps = ["Retomar no WhatsApp em até 24h citando a dor que o cliente descreveu na ligação.", objections.length && objections[0].quote ? "Responder a objeção principal (" + objections[0].type + ") com o roteiro sugerido nesta análise." : "Perguntar de forma direta qual é a única coisa que impede o fechamento hoje.", "Oferecer o pagamento na entrega como rede de segurança: ele só paga quando o produto chegar."];
+      }
+      return { scores: scores, overall: overall, objections: objections, analysis: analysis };
+    }
+    function analyzeFrustration(reasonKey, notes){
+      var r = FRUSTRATE_REASONS[reasonKey] || FRUSTRATE_REASONS.outro;
+      var extra = notes ? " Observação registrada: \"" + notes + "\"." : "";
+      return r.analysis + extra + " Ajuste prático: " + r.action;
+    }
+
+    /* ---------------- navegação ---------------- */
+    document.querySelectorAll("nav.tabs button").forEach(function(b){
+      b.addEventListener("click", function(){
+        document.querySelectorAll("nav.tabs button").forEach(function(x){ x.classList.remove("active"); });
+        document.querySelectorAll(".view").forEach(function(x){ x.classList.remove("active"); });
+        b.classList.add("active"); $("view-" + b.getAttribute("data-view")).classList.add("active");
+        window.scrollTo({ top: 0 });
+      });
+    });
+    function gotoView(name){ document.querySelector('nav.tabs button[data-view="' + name + '"]').click(); }
+
+    /* ---------------- gravador + transcrição ----------------
+       Fluxo: grava com MediaRecorder e três botões — Parar (encerra e
+       transcreve), Pausar (segura mantendo o áudio) e Continuar (retoma).
+       Ao parar, o ÁUDIO GRAVADO é transcrito no próprio navegador com o
+       Whisper (Transformers.js via CDN, grátis, sem chave de API), com o
+       progresso na tela. A transcrição ao vivo (SpeechRecognition) entra
+       como rascunho imediato enquanto o Whisper processa. Se o Whisper
+       falhar, demorar ou o aparelho não suportar, o erro aparece na tela,
+       o campo de transcrição continua editável e salvar/analisar NUNCA é
+       bloqueado — a análise usa o texto que estiver no campo. */
+    var mediaRecorder = null, audioChunks = [], recStream = null;
+    var recognition = null, finalTranscript = "", pendingBlob = null, pendingDuration = 0;
+    var recState = "idle"; /* idle | recording | paused */
+    var recElapsedMs = 0, recSegStart = 0, recTimerInt = null;
+    var draftAutoText = ""; /* último texto colocado no campo pela automação */
+    var whisperBusy = false, whisperText = "";
+    var tsSink = null; /* destino do progresso do Whisper: formulário de gravação (padrão) ou detalhe da ligação */
+
+    function recElapsedNow(){ return recElapsedMs + (recState === "recording" ? (Date.now() - recSegStart) : 0); }
+    function setRecUI(){
+      var rec = recState === "recording", pau = recState === "paused";
+      $("btnRecord").classList.toggle("recording", rec);
+      $("btnRecord").classList.toggle("idle", recState === "idle");
+      $("recBtnLabel").textContent = recState === "idle" ? "GRAVAR" : "PARAR";
+      $("btnRecord").setAttribute("aria-label", recState === "idle" ? "Iniciar a gravação" : "Parar a gravação e transcrever o áudio");
+      var canPause = rec && !!mediaRecorder && typeof mediaRecorder.pause === "function";
+      $("btnPause").disabled = !canPause;
+      $("btnResume").disabled = !pau;
+      $("btnStop").disabled = recState === "idle";
+      $("recStatus").textContent = rec ? "🔴 Gravando… fale com o viva-voz ligado"
+        : pau ? "⏸ Gravação pausada — o áudio já gravado está guardado"
+        : "Pronto para gravar";
+      if(rec && mediaRecorder && typeof mediaRecorder.pause !== "function")
+        $("recStatus").textContent = "🔴 Gravando… (este navegador não permite pausar a gravação)";
+    }
+    function startRecognition(){
+      var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if(!SR){ $("liveTranscript").textContent = "Este navegador não transcreve ao vivo. A gravação segue normalmente — depois cole ou digite a transcrição no formulário."; return; }
+      recognition = new SR(); recognition.lang = "pt-BR"; recognition.continuous = true; recognition.interimResults = true;
+      recognition.onresult = function(ev){
+        var interim = "";
+        for(var i = ev.resultIndex; i < ev.results.length; i++){
+          if(ev.results[i].isFinal) finalTranscript += ev.results[i][0].transcript + " ";
+          else interim += ev.results[i][0].transcript;
+        }
+        $("liveTranscript").textContent = (finalTranscript + interim).trim() || "Ouvindo…";
+      };
+      recognition.onend = function(){ if(recState === "recording"){ try { recognition.start(); } catch(e){} } };
+      recognition.onerror = function(){};
+      try { recognition.start(); } catch(e){}
+    }
+    function startRecording(){
+      if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ toast("Este navegador não libera o microfone. Use o Chrome ou envie uma gravação pronta."); return; }
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream){
+        recStream = stream; audioChunks = []; finalTranscript = ""; pendingBlob = null; draftAutoText = ""; whisperText = "";
+        $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true;
+        var mime = "";
+        if(window.MediaRecorder){
+          if(MediaRecorder.isTypeSupported("audio/webm")) mime = "audio/webm";
+          else if(MediaRecorder.isTypeSupported("audio/mp4")) mime = "audio/mp4";
+          mediaRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+          mediaRecorder.ondataavailable = function(e){ if(e.data && e.data.size) audioChunks.push(e.data); };
+          mediaRecorder.onstop = finishRecording;
+          mediaRecorder.start(1000);
+        }
+        recState = "recording"; recElapsedMs = 0; recSegStart = Date.now();
+        $("recTimer").textContent = "00:00";
+        recTimerInt = setInterval(function(){ $("recTimer").textContent = fmtDur(recElapsedNow() / 1000); }, 500);
+        $("liveTranscript").textContent = "Ouvindo…";
+        startRecognition(); setRecUI();
+      }).catch(function(){ toast("Microfone não autorizado. Libere o microfone nas configurações do navegador e tente de novo."); });
+    }
+    function pauseRecording(){
+      if(recState !== "recording") return;
+      recElapsedMs = recElapsedNow();
+      recState = "paused";
+      if(mediaRecorder && typeof mediaRecorder.pause === "function" && mediaRecorder.state === "recording"){ try { mediaRecorder.pause(); } catch(e){} }
+      if(recognition){ try { recognition.stop(); } catch(e){} }
+      setRecUI();
+    }
+    function resumeRecording(){
+      if(recState !== "paused") return;
+      if(mediaRecorder && typeof mediaRecorder.resume === "function" && mediaRecorder.state === "paused"){ try { mediaRecorder.resume(); } catch(e){} }
+      recSegStart = Date.now();
+      recState = "recording";
+      startRecognition();
+      setRecUI();
+    }
+    function stopRecording(){
+      if(recState === "idle") return;
+      pendingDuration = Math.round(recElapsedNow() / 1000);
+      recState = "idle"; recElapsedMs = 0; clearInterval(recTimerInt);
+      if(recognition){ try { recognition.stop(); } catch(e){} recognition = null; }
+      if(mediaRecorder && mediaRecorder.state !== "inactive"){ mediaRecorder.stop(); }
+      else finishRecording();
+      if(recStream){ recStream.getTracks().forEach(function(t){ t.stop(); }); recStream = null; }
+      setRecUI();
+    }
+    function finishRecording(){
+      if(audioChunks.length){ pendingBlob = new Blob(audioChunks, { type: (mediaRecorder && mediaRecorder.mimeType) || "audio/webm" }); }
+      var live = finalTranscript.trim();
+      showDraft(live);
+      if(pendingBlob){ transcribeAudio(pendingBlob); }
+      else if(!live){ tsShow("error", "Não houve transcrição ao vivo neste aparelho e nenhum áudio foi capturado. Digite ou cole a transcrição no campo abaixo — dá para salvar e analisar do mesmo jeito."); }
+    }
+
+    /* -------- status/progresso da transcrição (acima do campo) -------- */
+    function tsShow(kind, msg, pct){
+      var box = $("transcribeStatus"); if(!box) return;
+      box.hidden = false; box.className = "transcribe-status" + (kind ? " " + kind : "");
+      $("tsText").textContent = msg;
+      var bar = $("tsBar");
+      if(typeof pct === "number"){ bar.hidden = false; bar.classList.remove("indet"); $("tsBarFill").style.width = Math.max(2, Math.min(100, pct)) + "%"; }
+      else if(kind === "busy"){ bar.hidden = false; bar.classList.add("indet"); }
+      else { bar.hidden = true; bar.classList.remove("indet"); }
+    }
+
+    /* -------- Whisper no navegador (Transformers.js) --------
+       A biblioteca é carregada sob demanda, tentando várias CDNs em
+       sequência (jsdelivr → unpkg → espelhos do jsdelivr), porque em
+       alguns visualizadores — como o do app Muse no iPhone — uma fonte
+       pode ser bloqueada e a biblioteca nunca fica disponível. Cada
+       tentativa aparece na tela, e tocar de novo em "Transcrever agora"
+       ou em "Usar a transcrição automática" repete as tentativas. Se
+       nenhuma fonte carregar, o aviso orienta abrir o site no Safari ou
+       no Chrome do celular, onde a biblioteca carrega normalmente. */
+    var TF_SOURCES = [
+      { nome: "jsdelivr", url: "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js", wasm: "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/" },
+      { nome: "unpkg", url: "https://unpkg.com/@xenova/transformers@2.17.2/dist/transformers.min.js", wasm: "https://unpkg.com/@xenova/transformers@2.17.2/dist/" },
+      { nome: "espelho Fastly do jsdelivr", url: "https://fastly.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js", wasm: "https://fastly.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/" },
+      { nome: "espelho Gcore do jsdelivr", url: "https://gcore.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js", wasm: "https://gcore.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/" }
+    ];
+    var LIB_FAIL_MSG = "A transcrição automática não conseguiu carregar neste aparelho: a biblioteca foi tentada em " + TF_SOURCES.length + " fontes diferentes (jsdelivr, unpkg e espelhos) e nenhuma respondeu. Isso costuma ser uma limitação do visualizador onde o site está aberto, como o do app no iPhone. Abra este mesmo site no Safari ou no Chrome do celular: nesses navegadores a biblioteca carrega normalmente e a transcrição funciona.";
+    var tfLoadedFrom = null, tfLoadPromise = null;
+    function whisperStatus(kind, msg, pct){ var sink = tsSink || tsShow; sink(kind, msg, pct); }
+    function loadScriptFrom(src){
+      return new Promise(function(resolve, reject){
+        var s = document.createElement("script");
+        var done = false;
+        var timer = setTimeout(function(){ if(done) return; done = true; try { s.remove(); } catch(e){} reject(new Error("tempo esgotado")); }, 30000);
+        s.src = src.url; s.async = true;
+        s.onload = function(){
+          if(done) return; done = true; clearTimeout(timer);
+          if(window.Transformers && window.Transformers.pipeline){ tfLoadedFrom = src; resolve(window.Transformers); }
+          else { try { s.remove(); } catch(e){} reject(new Error("a biblioteca carregou sem ficar disponível")); }
+        };
+        s.onerror = function(){ if(done) return; done = true; clearTimeout(timer); try { s.remove(); } catch(e){} reject(new Error("a fonte não respondeu")); };
+        document.head.appendChild(s);
+      });
+    }
+    function ensureTransformers(){
+      if(window.Transformers && window.Transformers.pipeline) return Promise.resolve(window.Transformers);
+      if(tfLoadPromise) return tfLoadPromise;
+      var chain = Promise.reject(new Error("início das tentativas"));
+      TF_SOURCES.forEach(function(src, i){
+        chain = chain.catch(function(){
+          whisperStatus("busy", "Carregando a biblioteca de transcrição — tentativa " + (i + 1) + " de " + TF_SOURCES.length + " (" + src.nome + ")…");
+          return loadScriptFrom(src);
+        });
+      });
+      tfLoadPromise = chain.then(function(T){ return T; }, function(){
+        tfLoadPromise = null;
+        var e = new Error("nenhuma fonte da biblioteca de transcrição respondeu");
+        e.libFailed = true;
+        throw e;
+      });
+      return tfLoadPromise;
+    }
+    var whisperPipePromise = null;
+    function loadWhisper(){
+      if(whisperPipePromise) return whisperPipePromise;
+      whisperPipePromise = ensureTransformers().then(function(T){
+        try {
+          T.env.allowLocalModels = false; T.env.useBrowserCache = true;
+          /* Os arquivos .wasm do motor de transcrição são buscados, por padrão,
+             no jsdelivr; aponta para a mesma fonte que conseguiu carregar a
+             biblioteca, para o caso de o jsdelivr ser a fonte bloqueada. */
+          if(tfLoadedFrom && T.env.backends && T.env.backends.onnx && T.env.backends.onnx.wasm)
+            T.env.backends.onnx.wasm.wasmPaths = tfLoadedFrom.wasm;
+        } catch(e){}
+        return T.pipeline("automatic-speech-recognition", "Xenova/whisper-tiny", {
+          progress_callback: function(p){
+            if(!whisperBusy) return;
+            var sink = tsSink || tsShow;
+            if(p && p.status === "progress" && typeof p.progress === "number")
+              sink("busy", "Baixando o modelo de transcrição (só na primeira vez)… " + Math.round(p.progress) + "%", p.progress);
+            else if(p && p.status === "ready")
+              sink("busy", "Modelo pronto — transcrevendo o áudio…");
+          }
+        });
+      });
+      whisperPipePromise.catch(function(){ whisperPipePromise = null; });
+      return whisperPipePromise;
+    }
+    /* Decodifica o áudio gravado e converte para 16 kHz mono (formato do Whisper) */
+    function blobToFloat32(blob){
+      return blob.arrayBuffer().then(function(buf){
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if(!AC) return Promise.reject(new Error("AudioContext indisponível neste navegador"));
+        var ctx = new AC();
+        return ctx.decodeAudioData(buf.slice(0)).then(function(audioBuf){
+          try { ctx.close(); } catch(e){}
+          var target = 16000;
+          if(audioBuf.sampleRate === target && audioBuf.numberOfChannels === 1) return audioBuf.getChannelData(0).slice();
+          var len = Math.max(1, Math.ceil(audioBuf.duration * target));
+          var off = new OfflineAudioContext(1, len, target);
+          var src = off.createBufferSource(); src.buffer = audioBuf; src.connect(off.destination); src.start();
+          return off.startRendering().then(function(r){ return r.getChannelData(0).slice(); });
+        });
+      });
+    }
+    function transcribeAudio(blob){
+      whisperText = ""; $("btnUseWhisper").hidden = true;
+      whisperBusy = true;
+      tsShow("busy", "Preparando a transcrição do áudio gravado…");
+      loadWhisper()
+        .then(function(pipe){
+          tsShow("busy", "Transcrevendo o áudio da ligação…");
+          return blobToFloat32(blob).then(function(audio){
+            return pipe(audio, { language: "portuguese", task: "transcribe", chunk_length_s: 30, stride_length_s: 5 });
+          });
+        })
+        .then(function(out){
+          whisperBusy = false;
+          var text = ((out && out.text) || "").trim();
+          whisperText = text;
+          if(!text){
+            tsShow("error", "A transcrição automática não reconheceu fala neste áudio (confira se o viva-voz estava ligado e perto do microfone). Digite ou cole a transcrição no campo abaixo — dá para salvar e analisar mesmo assim.");
+            return;
+          }
+          var cur = $("fTranscript").value;
+          if(!cur.trim() || cur === draftAutoText){
+            $("fTranscript").value = text; draftAutoText = text;
+            tsShow("done", "✅ Transcrição do áudio pronta — confira o texto no campo abaixo e salve para gerar a análise.");
+          } else {
+            tsShow("done", "✅ Transcrição do áudio pronta. Como você já editou o campo, o seu texto foi mantido — a análise usa o texto do campo.");
+            $("btnUseWhisper").hidden = false;
+          }
+        })
+        .catch(function(err){
+          whisperBusy = false;
+          if(err && err.libFailed){
+            tsShow("error", LIB_FAIL_MSG + " Se houver transcrição ao vivo, ela já está no campo; você também pode digitar ou colar a transcrição abaixo e salvar normalmente. Para tentar carregar a biblioteca de novo, toque em “Usar a transcrição automática”.");
+            $("btnUseWhisper").hidden = false;
+          } else {
+            tsShow("error", "A transcrição automática falhou neste aparelho (" + (err && err.message ? err.message : "erro desconhecido") + "). Digite ou cole a transcrição no campo abaixo — dá para salvar e analisar do mesmo jeito.");
+          }
+        });
+    }
+    function stampDraftDate(){
+      var now = new Date();
+      $("fDate").value = fmtDate(now.toISOString());
+      $("fDate").dataset.iso = now.toISOString();
+    }
+    function showDraft(transcriptText){
+      stampDraftDate();
+      if(transcriptText){ $("fTranscript").value = transcriptText; draftAutoText = transcriptText; }
+      $("draftForm").scrollIntoView({ behavior: "smooth", block: "start" });
+      toast("Ligação pronta — confira os dados abaixo e salve para gerar a análise.");
+    }
+    $("btnRecord").addEventListener("click", function(){ recState === "idle" ? startRecording() : stopRecording(); });
+    $("btnPause").addEventListener("click", pauseRecording);
+    $("btnResume").addEventListener("click", resumeRecording);
+    $("btnStop").addEventListener("click", stopRecording);
+    $("btnUseWhisper").addEventListener("click", function(){
+      if(whisperText){
+        $("fTranscript").value = whisperText; draftAutoText = whisperText;
+        $("btnUseWhisper").hidden = true;
+        tsShow("done", "✅ Transcrição automática aplicada ao campo — confira e salve para gerar a análise.");
+        return;
+      }
+      /* Sem texto pronto (a biblioteca não carregou na tentativa anterior):
+         tocar aqui tenta carregar a biblioteca de novo, em todas as fontes,
+         e transcreve o áudio que está aguardando. */
+      if(pendingBlob) transcribeAudio(pendingBlob);
+    });
+    $("fileAudio").addEventListener("change", function(){
+      var f = this.files && this.files[0]; if(!f) return;
+      pendingBlob = f; pendingDuration = 0; finalTranscript = "";
+      showDraft($("fTranscript").value);
+      transcribeAudio(f);
+      toast("Áudio carregado: " + f.name + " — transcrevendo…");
+    });
+    $("btnDiscardDraft").addEventListener("click", function(){ pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado."; toast("Formulário limpo."); });
+
+    $("draftForm").addEventListener("submit", function(ev){
+      ev.preventDefault();
+      /* A transcrição NUNCA bloqueia o salvar: se estiver vazia (automática
+         falhou/demorou e nada foi digitado), salva mesmo assim e a análise
+         roda com o que houver — o texto do campo é a fonte oficial. */
+      var transcript = $("fTranscript").value.trim();
+      var outcome = $("fOutcome").value;
+      var res = analyzeCall(transcript, outcome);
+      var call = { id: uid(), dateISO: $("fDate").dataset.iso || new Date().toISOString(),
+        clientName: $("fClient").value.trim() || "Cliente sem nome", clientPhone: $("fPhone").value.trim(),
+        durationSec: pendingDuration, transcript: transcript, outcome: outcome,
+        scores: res.scores, overall: res.overall, objections: res.objections, analysis: res.analysis,
+        paymentStatus: outcome === "fechou" ? "pendente" : "na", frustrateReason: "", frustrateNotes: "", frustrateAnalysis: "", hasAudio: !!pendingBlob, audioUrl: "" };
+      calls.unshift(call); persist();
+      if(pendingBlob){ idbPut(call.id, pendingBlob); }
+      gasSaveCall(call, pendingBlob);
+      pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; stampDraftDate();
+      $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true;
+      $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = "";
+      $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece.";
+      renderAll(); gotoView("ligacoes"); openCall(call.id);
+      toast(transcript ? "Ligação salva e analisada." : "Ligação salva e analisada (sem transcrição — análise básica gerada).");
+    });
+
+    /* ---------------- lista de ligações ---------------- */
+    function outcomePill(c){
+      if(c.outcome === "fechou") return '<span class="pill win">Fechou</span>';
+      if(c.outcome === "nao_fechou") return '<span class="pill loss">Não fechou</span>';
+      return '<span class="pill pend">Retorno</span>';
+    }
+    function payPill(c){
+      if(c.outcome !== "fechou") return "";
+      if(c.paymentStatus === "pago") return '<span class="pill paid">💰 Pago na entrega</span>';
+      if(c.paymentStatus === "frustrado") return '<span class="pill frust">Pagamento frustrado</span>';
+      return '<span class="pill pend">Aguardando entrega</span>';
+    }
+    function scoreClass(v){ return v >= 7 ? "hi" : (v <= 4.5 ? "lo" : ""); }
+    function filteredCalls(){
+      var y = $("fltYear").value, m = $("fltMonth").value, o = $("fltOutcome").value, q = norm($("fltSearch").value);
+      return calls.filter(function(c){
+        var d = new Date(c.dateISO);
+        if(y && String(d.getFullYear()) !== y) return false;
+        if(m && String(d.getMonth() + 1) !== m) return false;
+        if(o && c.outcome !== o) return false;
+        if(q && norm(c.clientName).indexOf(q) === -1) return false;
+        return true;
+      });
+    }
+    function renderList(){
+      var list = filteredCalls(), box = $("callList");
+      if(!calls.length){ box.innerHTML = '<div class="empty"><div class="big">Nenhuma ligação ainda</div>Grave a primeira ligação na aba Gravar e a análise aparece aqui, organizada por mês, dia e ano.</div>'; return; }
+      if(!list.length){ box.innerHTML = '<div class="empty"><div class="big">Nada com esse filtro</div>Ajuste ano, mês, resultado ou a busca.</div>'; return; }
+      var html = "", lastGroup = "";
+      list.forEach(function(c){
+        var g = monthLabel(monthKey(c.dateISO));
+        if(g !== lastGroup){ html += '<div class="month-group">' + esc(g) + "</div>"; lastGroup = g; }
+        html += '<div class="call-item" data-open="' + c.id + '" role="button" tabindex="0">'
+          + '<div class="score-badge ' + scoreClass(c.overall) + '">' + c.overall.toFixed(1).replace(".", ",") + "<small>NOTA</small></div>"
+          + '<div class="meta"><div class="name">' + esc(c.clientName) + ((c.hasAudio || c.audioUrl) ? ' <span title="Tem gravação">🎧</span>' : "") + '</div>'
+          + '<div class="when">' + fmtDate(c.dateISO) + " · duração " + fmtDur(c.durationSec) + '</div>'
+          + '<div class="pills">' + outcomePill(c) + payPill(c) + "</div></div></div>";
+      });
+      box.innerHTML = html;
+      box.querySelectorAll("[data-open]").forEach(function(el){
+        el.addEventListener("click", function(){ openCall(el.getAttribute("data-open")); });
+        el.addEventListener("keydown", function(e){ if(e.key === "Enter") openCall(el.getAttribute("data-open")); });
+      });
+    }
+    function fillFilters(){
+      var years = {}; calls.forEach(function(c){ years[new Date(c.dateISO).getFullYear()] = 1; });
+      var ySel = $("fltYear"), cur = ySel.value;
+      ySel.innerHTML = '<option value="">Todos</option>' + Object.keys(years).sort().reverse().map(function(y){ return '<option value="' + y + '">' + y + "</option>"; }).join("");
+      ySel.value = cur;
+      var mSel = $("fltMonth"); if(mSel.options.length <= 1){ mSel.innerHTML = '<option value="">Todos</option>' + MONTHS_PT.map(function(mn, i){ return '<option value="' + (i + 1) + '">' + mn + "</option>"; }).join(""); }
+    }
+
+    /* -------- transcrição sob demanda no detalhe da ligação --------
+       Botão "Transcrever agora": pega o áudio daquela ligação (o blob
+       salvo neste navegador ou o arquivo do Google Drive), transcreve
+       com o Whisper no navegador mostrando o progresso na tela, mostra o
+       texto no lugar do "(sem transcrição)" e salva na ligação — no
+       navegador e no Google, via Apps Script — refazendo a análise com o
+       texto novo. Se falhar, mostra o motivo do erro e o campo manual
+       continua editável para digitar ou colar a transcrição. */
+    function dTsShow(kind, msg, pct){
+      var box = $("dTranscribeStatus"); if(!box) return;
+      box.hidden = false; box.className = "transcribe-status" + (kind ? " " + kind : "");
+      $("dTsText").textContent = msg;
+      var bar = $("dTsBar");
+      if(typeof pct === "number"){ bar.hidden = false; bar.classList.remove("indet"); $("dTsBarFill").style.width = Math.max(2, Math.min(100, pct)) + "%"; }
+      else if(kind === "busy"){ bar.hidden = false; bar.classList.add("indet"); }
+      else { bar.hidden = true; bar.classList.remove("indet"); }
+    }
+    function fetchDriveAudioBlob(audioUrl){
+      var m = /\/d\/([^/]+)/.exec(audioUrl || "") || /[?&]id=([^&]+)/.exec(audioUrl || "");
+      if(!m) return Promise.reject(new Error("não foi possível identificar o arquivo de áudio no link do Google Drive"));
+      return fetch("https://drive.google.com/uc?export=download&id=" + m[1]).then(function(r){
+        if(!r.ok) throw new Error("o Google Drive não liberou o áudio (HTTP " + r.status + ")");
+        return r.blob();
+      }).catch(function(e){ throw new Error("não consegui baixar o áudio do Google Drive (" + (e && e.message ? e.message : "erro de rede") + ")"); });
+    }
+    function getCallAudioBlob(c){
+      if(c.hasAudio){
+        return idbGet(c.id).then(function(b){
+          if(b) return b;
+          if(c.audioUrl) return fetchDriveAudioBlob(c.audioUrl);
+          return null;
+        });
+      }
+      if(c.audioUrl) return fetchDriveAudioBlob(c.audioUrl);
+      return Promise.resolve(null);
+    }
+    function saveTranscriptForCall(c, text){
+      c.transcript = text;
+      var res = analyzeCall(text, c.outcome);
+      c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
+      persist(); gasSaveCall(c); renderAll();
+      var dlg = $("callDialog"); if(dlg.open) dlg.close();
+      openCall(c.id);
+      toast("Transcrição salva — análise atualizada.");
+    }
+    function transcribeForCall(c){
+      var btn = $("btnTranscribeNow");
+      if(btn) btn.disabled = true;
+      whisperBusy = true; tsSink = dTsShow;
+      dTsShow("busy", "Buscando o áudio desta ligação…");
+      getCallAudioBlob(c).then(function(blob){
+        if(!blob) throw new Error("o áudio desta ligação não está salvo neste aparelho e não há cópia acessível no Google Drive");
+        dTsShow("busy", "Preparando a transcrição do áudio…");
+        return loadWhisper().then(function(pipe){
+          dTsShow("busy", "Transcrevendo o áudio da ligação…");
+          return blobToFloat32(blob).then(function(audio){
+            return pipe(audio, { language: "portuguese", task: "transcribe", chunk_length_s: 30, stride_length_s: 5 });
+          });
+        });
+      }).then(function(out){
+        whisperBusy = false; tsSink = null;
+        var text = ((out && out.text) || "").trim();
+        if(!text){
+          dTsShow("error", "A transcrição automática não reconheceu fala neste áudio (confira se a ligação foi gravada com o viva-voz ligado e perto do microfone). Digite ou cole a transcrição no campo abaixo e toque em Salvar transcrição.");
+          if(btn) btn.disabled = false;
+          return;
+        }
+        saveTranscriptForCall(c, text);
+      }).catch(function(err){
+        whisperBusy = false; tsSink = null;
+        if(err && err.libFailed){
+          dTsShow("error", LIB_FAIL_MSG + " Toque em “Transcrever agora” para tentar de novo, ou digite/cole a transcrição no campo abaixo e toque em Salvar transcrição.");
+        } else {
+          dTsShow("error", "A transcrição automática falhou: " + (err && err.message ? err.message : "erro desconhecido") + ". O áudio continua salvo — digite ou cole a transcrição no campo abaixo e toque em Salvar transcrição.");
+        }
+        if(btn) btn.disabled = false;
+      });
+    }
+
+    /* ---------------- detalhe + pós-fechamento ---------------- */
+    var currentCallId = null;
+    function openCall(id){
+      var c = calls.find(function(x){ return x.id === id; }); if(!c) return;
+      currentCallId = id;
+      var scoreRows = PARAMS.map(function(p){
+        var v = c.scores[p.key] || 0, cls = v >= 7 ? "" : (v >= 5 ? "mid" : "low"), w = Math.max(4, v * 10);
+        return '<div class="score-row"><span class="pname">' + p.name + '</span><span class="bar"><i class="' + cls + '" style="width:' + w + '%"></i></span><span class="pval">' + v.toFixed(1).replace(".", ",") + "</span></div>";
+      }).join("");
+      var objHtml = (c.objections || []).map(function(o){
+        return '<div class="obj"><span class="tag">' + esc(o.type) + "</span>" + (o.quote ? '<div class="q">“' + esc(o.quote) + '”</div>' : "") + '<div class="r"><strong>Como responder:</strong> ' + esc(o.response) + "</div></div>";
+      }).join("");
+      var frustOptions = Object.keys(FRUSTRATE_REASONS).map(function(k){ return '<option value="' + k + '"' + (c.frustrateReason === k ? " selected" : "") + ">" + FRUSTRATE_REASONS[k].label + "</option>"; }).join("");
+      var postSale = "";
+      if(c.outcome === "fechou"){
+        postSale = '<div class="card" style="box-shadow:none"><h3>Pós-fechamento — pagamento na entrega</h3>'
+          + '<label class="f" for="dPay">O pagamento aconteceu?</label><select id="dPay">'
+          + '<option value="pendente"' + (c.paymentStatus === "pendente" ? " selected" : "") + ">⏳ Aguardando entrega</option>"
+          + '<option value="pago"' + (c.paymentStatus === "pago" ? " selected" : "") + ">✅ Pago — cliente pagou na entrega</option>"
+          + '<option value="frustrado"' + (c.paymentStatus === "frustrado" ? " selected" : "") + ">❌ Frustrado — pagamento não aconteceu</option></select>"
+          + '<div id="frustBox"' + (c.paymentStatus === "frustrado" ? "" : " hidden") + '>'
+          + '<label class="f" for="dFrustReason">Motivo da frustração</label><select id="dFrustReason"><option value="">Selecione…</option>' + frustOptions + "</select>"
+          + '<label class="f" for="dFrustNotes">Detalhes (o que o cliente/entregador disse)</label><textarea id="dFrustNotes" style="min-height:64px" placeholder="Ex.: cliente disse que o dinheiro só caía na sexta…">' + esc(c.frustrateNotes) + "</textarea>"
+          + (c.frustrateAnalysis ? '<p style="margin-top:10px"><strong>Análise da frustração:</strong> ' + esc(c.frustrateAnalysis) + "</p>" : "")
+          + "</div>"
+          + '<div class="row" style="margin-top:12px"><button type="button" class="btn primary small" id="btnSavePost">Salvar pós-fechamento</button></div></div>';
+      }
+      var noTranscript = !(c.transcript && c.transcript.trim());
+      $("callDetail").innerHTML =
+        '<div class="row" style="justify-content:space-between"><h3 style="margin:0">' + esc(c.clientName) + '</h3><button type="button" class="btn small ghost" id="btnCloseDlg">✕ Fechar</button></div>'
+        + '<p class="hint">' + fmtDate(c.dateISO) + " · duração " + fmtDur(c.durationSec) + (c.clientPhone ? " · " + esc(c.clientPhone) : "") + '</p>'
+        + '<div class="pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">' + outcomePill(c) + payPill(c) + '<span class="pill pend">Nota geral: ' + c.overall.toFixed(1).replace(".", ",") + "</span></div>"
+        + '<div class="card" style="box-shadow:none"><h3>Notas por parâmetro</h3>' + scoreRows + "</div>"
+        + '<div class="card" style="box-shadow:none"><h3>Análise geral</h3><p>' + esc(c.analysis.verdict || "") + "</p>"
+        + "<h3 style='margin-top:14px'>✅ O que funcionou bem</h3><ul class='tight'>" + (c.analysis.worked || []).map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>"
+        + "<h3 style='margin-top:14px'>🔧 O que melhorar</h3><ul class='tight'>" + (c.analysis.improve || []).map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>"
+        + "<h3 style='margin-top:14px'>➡️ Próximos passos</h3><ul class='tight'>" + (c.analysis.nextSteps || []).map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul></div>"
+        + '<div class="card" style="box-shadow:none"><h3>Objeções da chamada e como responder</h3>' + (objHtml || '<p class="hint">Nenhuma objeção registrada.</p>') + "</div>"
+        + postSale
+        + '<div class="card" style="box-shadow:none"><h3>Gravação e transcrição</h3><div id="audioBox"><p class="hint">' + (c.hasAudio ? "Carregando áudio…" : (c.audioUrl ? "Carregando áudio do Google Drive…" : "Sem áudio salvo nesta ligação (a análise foi feita pela transcrição).")) + '</p></div>'
+        + '<div class="row" style="margin:10px 0">' + (noTranscript && (c.hasAudio || c.audioUrl) ? '<button type="button" class="btn primary" id="btnTranscribeNow">🎙️ Transcrever agora</button>' : "") + ((c.hasAudio || c.audioUrl) ? '<button type="button" class="btn small" id="btnDlAudio">⬇️ Baixar gravação</button>' : "") + '<button type="button" class="btn small" id="btnDlPdf">⬇️ Baixar PDF da análise</button><button type="button" class="btn small danger" id="btnDelete">Excluir ligação</button></div>'
+        + '<div class="transcribe-status" id="dTranscribeStatus" hidden><span id="dTsText" role="status"></span><div class="ts-bar" id="dTsBar" hidden><i id="dTsBarFill"></i></div></div>'
+        + (noTranscript
+          ? '<label class="f" for="dTranscript">Transcrição</label><textarea id="dTranscript" placeholder="Toque em “Transcrever agora” ou digite/cole aqui a transcrição da conversa…"></textarea><p class="hint">Esta ligação está <strong>sem transcrição</strong>. Use o botão <strong>Transcrever agora</strong> para gerar o texto a partir do áudio, ou digite/cole a transcrição e salve — a análise é refeita com o texto salvo.</p><div class="row" style="margin-top:10px"><button type="button" class="btn primary small" id="btnSaveTranscript">Salvar transcrição</button></div>'
+          : '<div class="transcript-box">' + esc(c.transcript) + "</div>")
+        + "</div>";
+      $("callDialog").showModal();
+      $("btnCloseDlg").addEventListener("click", function(){ $("callDialog").close(); });
+      $("btnDlPdf").addEventListener("click", function(){ downloadPdf(c); });
+      $("btnDelete").addEventListener("click", function(){
+        calls = calls.filter(function(x){ return x.id !== c.id; }); persist(); idbDel(c.id); gasDeleteCall(c.id);
+        $("callDialog").close(); renderAll(); toast("Ligação excluída.");
+      });
+      var btnTranscribeNow = $("btnTranscribeNow");
+      if(btnTranscribeNow) btnTranscribeNow.addEventListener("click", function(){ transcribeForCall(c); });
+      var btnSaveTranscript = $("btnSaveTranscript");
+      if(btnSaveTranscript) btnSaveTranscript.addEventListener("click", function(){
+        var t = $("dTranscript").value.trim();
+        if(!t){ toast("Digite ou cole a transcrição no campo antes de salvar."); return; }
+        saveTranscriptForCall(c, t);
+      });
+      function showDriveAudio(box){
+        var m = /\/d\/([^/]+)/.exec(c.audioUrl || "") || /[?&]id=([^&]+)/.exec(c.audioUrl || "");
+        box.innerHTML = "";
+        if(m){ var au = document.createElement("audio"); au.controls = true; au.style.width = "100%"; au.src = "https://drive.google.com/uc?export=download&id=" + m[1]; box.appendChild(au); }
+        var p = document.createElement("p"); p.className = "hint";
+        p.innerHTML = 'Áudio salvo no Google Drive. <a href="' + esc(c.audioUrl) + '" target="_blank" rel="noopener">Abrir / baixar no Drive</a>';
+        box.appendChild(p);
+        var dl = $("btnDlAudio"); if(dl) dl.addEventListener("click", function(){ window.open(c.audioUrl, "_blank"); });
+      }
+      if(c.hasAudio){
+        idbGet(c.id).then(function(blob){
+          var box = $("audioBox"); if(!box) return;
+          if(blob){ box.innerHTML = ""; var au = document.createElement("audio"); au.controls = true; au.style.width = "100%"; au.src = URL.createObjectURL(blob); box.appendChild(au);
+            var dl = $("btnDlAudio"); if(dl) dl.addEventListener("click", function(){ var ext = blob.type.indexOf("mp4") !== -1 ? "m4a" : "webm"; download("ligacao-" + c.clientName.replace(/\s+/g, "-").toLowerCase() + "." + ext, blob); });
+          } else if(c.audioUrl){ showDriveAudio(box); }
+          else { box.innerHTML = '<p class="hint">O áudio desta ligação está no aparelho onde ela foi gravada.</p>'; var d2 = $("btnDlAudio"); if(d2) d2.disabled = true; }
+        });
+      } else if(c.audioUrl){ showDriveAudio($("audioBox")); }
+      var paySel = $("dPay");
+      if(paySel){
+        paySel.addEventListener("change", function(){ $("frustBox").hidden = paySel.value !== "frustrado"; });
+        $("btnSavePost").addEventListener("click", function(){
+          c.paymentStatus = paySel.value;
+          if(c.paymentStatus === "frustrado"){
+            c.frustrateReason = $("dFrustReason").value;
+            c.frustrateNotes = $("dFrustNotes").value.trim();
+            if(!c.frustrateReason){ toast("Selecione o motivo da frustração para gerar a análise."); return; }
+            c.frustrateAnalysis = analyzeFrustration(c.frustrateReason, c.frustrateNotes);
+          } else { c.frustrateAnalysis = c.frustrateAnalysis || ""; }
+          persist(); gasSaveCall(c); renderAll(); openCall(c.id);
+          toast(c.paymentStatus === "pago" ? "Pagamento confirmado. 🎉" : "Pós-fechamento salvo.");
+        });
+      }
+    }
+
+    /* ---------------- PDF da análise ---------------- */
+    function downloadPdf(c){
+      if(!window.jspdf || !window.jspdf.jsPDF){ toast("Biblioteca de PDF não carregou — verifique a internet e tente de novo."); return; }
+      var doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
+      var y = 16, L = 14, W = 182;
+      function title(t){ doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.text(t, L, y); y += 7; }
+      function body(t){ doc.setFont("helvetica", "normal"); doc.setFontSize(10.5); var lines = doc.splitTextToSize(String(t || ""), W); doc.text(lines, L, y); y += lines.length * 5 + 3; if(y > 272){ doc.addPage(); y = 16; } }
+      function h(t){ if(y > 262){ doc.addPage(); y = 16; } doc.setFont("helvetica", "bold"); doc.setFontSize(11.5); doc.text(t, L, y); y += 6.5; }
+      title("Análise de Atendimento — " + c.clientName);
+      body("Data: " + fmtDate(c.dateISO) + "   ·   Duração: " + fmtDur(c.durationSec) + "   ·   Resultado: " + (c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar")) + "   ·   Nota geral: " + c.overall.toFixed(1).replace(".", ","));
+      if(c.outcome === "fechou") body("Pós-fechamento: " + (c.paymentStatus === "pago" ? "Pago na entrega" : (c.paymentStatus === "frustrado" ? "Frustrado — " + (FRUSTRATE_REASONS[c.frustrateReason] ? FRUSTRATE_REASONS[c.frustrateReason].label : "") : "Aguardando entrega")));
+      h("Notas por parâmetro");
+      PARAMS.forEach(function(p){ body("• " + p.name + ": " + (c.scores[p.key] || 0).toFixed(1).replace(".", ",") + " / 10"); });
+      h("Análise geral"); body(c.analysis.verdict);
+      h("O que funcionou bem"); (c.analysis.worked || []).forEach(function(w){ body("• " + w); });
+      h("O que melhorar"); (c.analysis.improve || []).forEach(function(w){ body("• " + w); });
+      h("Objeções e como responder"); (c.objections || []).forEach(function(o){ body("• " + o.type + (o.quote ? " — “" + o.quote + "”" : "") + "\n  Resposta: " + o.response); });
+      h("Próximos passos"); (c.analysis.nextSteps || []).forEach(function(w){ body("• " + w); });
+      if(c.frustrateAnalysis){ h("Análise do pagamento frustrado"); body(c.frustrateAnalysis); }
+      h("Transcrição"); body(c.transcript || "(sem transcrição)");
+      doc.save("analise-" + c.clientName.replace(/\s+/g, "-").toLowerCase() + ".pdf");
+    }
+
+    /* ---------------- dashboard ---------------- */
+    function monthStats(){
+      var by = {};
+      calls.forEach(function(c){ var k = monthKey(c.dateISO); by[k] = by[k] || { n: 0, closed: 0, scoreSum: 0, paid: 0, frust: 0 };
+        var s = by[k]; s.n++; s.scoreSum += c.overall; if(c.outcome === "fechou") s.closed++; if(c.paymentStatus === "pago") s.paid++; if(c.paymentStatus === "frustrado") s.frust++; });
+      return Object.keys(by).sort().map(function(k){ var s = by[k]; return { key: k, label: monthLabel(k), n: s.n, closed: s.closed, avg: s.scoreSum / s.n, conv: s.n ? Math.round(s.closed / s.n * 100) : 0, paid: s.paid, frust: s.frust }; });
+    }
+    function barChartSvg(months){
+      if(!months.length) return "";
+      var w = Math.max(320, months.length * 92), h = 190, base = 150, maxBar = 105;
+      var bars = months.map(function(m, i){
+        var x = 34 + i * 92, bh = Math.round(m.avg / 10 * maxBar), ch = Math.round(m.conv / 100 * maxBar);
+        return '<rect x="' + x + '" y="' + (base - bh) + '" width="30" height="' + bh + '" rx="5" fill="var(--accent)"></rect>'
+          + '<rect x="' + (x + 36) + '" y="' + (base - ch) + '" width="30" height="' + ch + '" rx="5" fill="var(--gold)"></rect>'
+          + '<text x="' + (x + 15) + '" y="' + (base - bh - 6) + '" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">' + m.avg.toFixed(1).replace(".", ",") + "</text>"
+          + '<text x="' + (x + 51) + '" y="' + (base - ch - 6) + '" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">' + m.conv + "%</text>"
+          + '<text x="' + (x + 33) + '" y="' + (base + 18) + '" text-anchor="middle" font-size="11" fill="var(--muted)">' + esc(m.label.split(" de ")[0].slice(0, 3) + "/" + m.label.split(" de ")[1].slice(2)) + "</text>";
+      }).join("");
+      return '<div style="overflow-x:auto"><svg width="' + w + '" height="' + h + '" role="img" aria-label="Gráfico comparativo de meses" style="min-width:100%">'
+        + '<line x1="20" y1="' + base + '" x2="' + (w - 8) + '" y2="' + base + '" stroke="var(--line)"></line>' + bars + "</svg></div>"
+        + '<p class="hint"><span style="color:var(--accent)">■</span> Nota média do mês (0–10) &nbsp; <span style="color:var(--gold)">■</span> Conversão — % de ligações que fecharam</p>';
+    }
+    function rankList(arr, emptyMsg){
+      if(!arr.length) return '<p class="hint">' + emptyMsg + "</p>";
+      return arr.map(function(c){
+        return '<div class="call-item" data-open="' + c.id + '"><div class="score-badge ' + scoreClass(c.overall) + '">' + c.overall.toFixed(1).replace(".", ",") + '<small>NOTA</small></div><div class="meta"><div class="name">' + esc(c.clientName) + '</div><div class="when">' + fmtDate(c.dateISO) + '</div><div class="pills">' + outcomePill(c) + payPill(c) + "</div></div></div>";
+      }).join("");
+    }
+    function renderDashboard(){
+      var box = $("dashContent");
+      if(!calls.length){ box.innerHTML = '<div class="card"><div class="empty"><div class="big">Sem dados ainda</div>O dashboard compara as ligações assim que a primeira for salva.</div></div>'; return; }
+      var n = calls.length, closed = calls.filter(function(c){ return c.outcome === "fechou"; }).length;
+      var avg = calls.reduce(function(a, c){ return a + c.overall; }, 0) / n;
+      var paid = calls.filter(function(c){ return c.paymentStatus === "pago"; }).length;
+      var frust = calls.filter(function(c){ return c.paymentStatus === "frustrado"; }).length;
+      var closedTotal = paid + frust + calls.filter(function(c){ return c.outcome === "fechou" && c.paymentStatus === "pendente"; }).length;
+      var sorted = calls.slice().sort(function(a, b){ return b.overall - a.overall; });
+      var months = monthStats();
+      var monthRows = months.slice().reverse().map(function(m){
+        var prev = months[months.indexOf(m) - 1];
+        var delta = prev ? (m.avg - prev.avg) : null;
+        var dTxt = delta === null ? "—" : (delta > 0 ? "▲ +" : (delta < 0 ? "▼ " : "= ")) + (delta ? delta.toFixed(1).replace(".", ",") : "");
+        return "<tr><td data-l='Mês'>" + esc(m.label) + "</td><td data-l='Ligações'>" + m.n + "</td><td data-l='Nota média'>" + m.avg.toFixed(1).replace(".", ",") + "</td><td data-l='Evolução'>" + dTxt + "</td><td data-l='Conversão'>" + m.conv + "%</td><td data-l='Pagos'>" + m.paid + "</td><td data-l='Frustrados'>" + m.frust + "</td></tr>";
+      }).join("");
+      box.innerHTML =
+        '<div class="grid3">'
+        + '<div class="card stat"><div class="num">' + n + '</div><div class="lbl">Ligações analisadas</div></div>'
+        + '<div class="card stat"><div class="num">' + Math.round(closed / n * 100) + '%</div><div class="lbl">Conversão em vendas (' + closed + " de " + n + ')</div></div>'
+        + '<div class="card stat"><div class="num">' + avg.toFixed(1).replace(".", ",") + '</div><div class="lbl">Nota média do atendimento</div></div>'
+        + '</div><div class="grid3">'
+        + '<div class="card stat"><div class="num">' + paid + '</div><div class="lbl">Pagamentos confirmados na entrega</div></div>'
+        + '<div class="card stat"><div class="num">' + frust + '</div><div class="lbl">Pagamentos frustrados</div></div>'
+        + '<div class="card stat"><div class="num">' + (closedTotal ? Math.round(paid / closedTotal * 100) : 0) + '%</div><div class="lbl">Das vendas fechadas, viraram pagamento</div></div>'
+        + '</div>'
+        + '<div class="grid2"><div class="card"><h3>🏆 Melhores ligações</h3>' + rankList(sorted.slice(0, 3), "—") + '</div>'
+        + '<div class="card"><h3>⚠️ Ligações que mais precisam de atenção</h3>' + rankList(sorted.slice(-3).reverse(), "—") + "</div></div>"
+        + '<div class="card"><h3>Comparativo de meses</h3>' + barChartSvg(months)
+        + '<table class="stack-table" style="margin-top:10px"><thead><tr><th>Mês</th><th>Ligações</th><th>Nota média</th><th>Evolução</th><th>Conversão</th><th>Pagos</th><th>Frustrados</th></tr></thead><tbody>' + monthRows + "</tbody></table></div>";
+      box.querySelectorAll("[data-open]").forEach(function(el){ el.addEventListener("click", function(){ openCall(el.getAttribute("data-open")); }); });
+    }
+
+    /* ---------------- aprendizado ---------------- */
+    function renderLearn(){
+      var box = $("learnContent");
+      if(!calls.length){ box.innerHTML = '<div class="card"><div class="empty"><div class="big">O aprendizado começa na primeira ligação</div>Conforme as ligações forem salvas, esta página mostra os padrões: objeções mais frequentes, parâmetros mais fracos e o que as melhores ligações têm em comum.</div></div>'; return; }
+      var paramAvg = PARAMS.map(function(p){ var a = calls.reduce(function(s, c){ return s + (c.scores[p.key] || 0); }, 0) / calls.length; return { p: p, avg: a }; }).sort(function(a, b){ return a.avg - b.avg; });
+      var objCount = {};
+      calls.forEach(function(c){ (c.objections || []).forEach(function(o){ if(o.quote) objCount[o.type] = (objCount[o.type] || 0) + 1; }); });
+      var objSorted = Object.keys(objCount).sort(function(a, b){ return objCount[b] - objCount[a]; });
+      var best = calls.slice().sort(function(a, b){ return b.overall - a.overall; }).slice(0, 3);
+      var bestParams = {};
+      best.forEach(function(c){ PARAMS.forEach(function(p){ if((c.scores[p.key] || 0) >= 7) bestParams[p.name] = (bestParams[p.name] || 0) + 1; }); });
+      var bestList = Object.keys(bestParams).sort(function(a, b){ return bestParams[b] - bestParams[a]; }).slice(0, 4);
+      var frustCount = {};
+      calls.forEach(function(c){ if(c.paymentStatus === "frustrado" && c.frustrateReason) frustCount[c.frustrateReason] = (frustCount[c.frustrateReason] || 0) + 1; });
+      var frustSorted = Object.keys(frustCount).sort(function(a, b){ return frustCount[b] - frustCount[a]; });
+      box.innerHTML =
+        '<div class="card"><h3>📉 Parâmetros mais fracos (média de todas as ligações)</h3>'
+        + paramAvg.slice(0, 3).map(function(x){ return '<div class="score-row"><span class="pname">' + x.p.name + '</span><span class="bar"><i class="' + (x.avg >= 7 ? "" : (x.avg >= 5 ? "mid" : "low")) + '" style="width:' + Math.max(4, x.avg * 10) + '%"></i></span><span class="pval">' + x.avg.toFixed(1).replace(".", ",") + "</span></div>"; }).join("")
+        + '<p class="hint">Treino da semana: focar em <strong>' + paramAvg[0].p.name + "</strong> — " + paramAvg[0].p.desc + "</p></div>"
+        + '<div class="card"><h3>🗣️ Objeções mais frequentes</h3>' + (objSorted.length ? "<ul class='tight'>" + objSorted.map(function(k){ return "<li><strong>" + esc(k) + "</strong> — apareceu em " + objCount[k] + " ligação(ões). Roteiro de resposta na análise de cada ligação.</li>"; }).join("") + "</ul>" : '<p class="hint">Nenhuma objeção registrada ainda.</p>') + "</div>"
+        + '<div class="card"><h3>🏆 O que as melhores ligações têm em comum</h3>' + (bestList.length ? "<ul class='tight'>" + bestList.map(function(k){ return "<li>" + esc(k) + " forte em " + bestParams[k] + " das " + best.length + " melhores ligações.</li>"; }).join("") + "</ul>" : '<p class="hint">Ainda não há ligações com nota alta o bastante para extrair o padrão.</p>') + "</div>"
+        + '<div class="card"><h3>💸 Por que os pagamentos frustram</h3>' + (frustSorted.length ? "<ul class='tight'>" + frustSorted.map(function(k){ return "<li><strong>" + FRUSTRATE_REASONS[k].label + "</strong> — " + frustCount[k] + " caso(s). " + FRUSTRATE_REASONS[k].action + "</li>"; }).join("") + "</ul>" : '<p class="hint">Nenhum pagamento frustrado registrado. Quando houver, o padrão aparece aqui.</p>') + "</div>";
+    }
+
+    /* ---------------- configurações / backup ---------------- */
+    function renderConfig(){
+      var c = getCfg(); $("cfgGasUrl").value = c.gasUrl || ""; $("cfgDriveId").value = c.driveFolderId || ""; $("cfgSheetId").value = c.sheetId || "";
+      $("cfgStatus").innerHTML = gasOn()
+        ? "Google conectado neste aparelho: cada ligação nova vira uma linha na planilha e o áudio sobe para a pasta do Drive. A sincronização roda ao abrir o site." + (c.sheetId ? ' <a href="https://docs.google.com/spreadsheets/d/' + esc(c.sheetId) + '" target="_blank" rel="noopener">Abrir a planilha</a>' : "")
+        : "Modo local: os dados ficam só neste navegador. Preencha a URL do Web App e os IDs acima para compartilhar com o Gabriel.";
+      $("paramList").innerHTML = PARAMS.map(function(p){ return '<div class="score-row" style="grid-template-columns:1fr"><span class="pname">' + p.name + '</span><span class="hint">' + p.desc + "</span></div>"; }).join("");
+    }
+    $("btnSaveCfg").addEventListener("click", function(){
+      var gasUrl = $("cfgGasUrl").value.trim(), driveFolderId = $("cfgDriveId").value.trim(), sheetId = $("cfgSheetId").value.trim();
+      if(!gasUrl){ toast("Cole a URL do Web App do Apps Script (termina em /exec)."); return; }
+      if(gasUrl.indexOf("script.google.com") === -1){ toast("Essa URL não parece ser do Apps Script — confira o passo 1."); return; }
+      try { localStorage.setItem(LS_CFG, JSON.stringify({ gasUrl: gasUrl, driveFolderId: driveFolderId, sheetId: sheetId })); } catch(e){}
+      GAS_URL = gasUrl; GAS_DRIVE_FOLDER_ID = driveFolderId; GAS_SHEET_ID = sheetId;
+      refreshSyncBadge(); renderConfig();
+      calls.forEach(function(c){ gasSaveCall(c); });
+      syncFromGoogle(); toast("Google conectado. Sincronizando…");
+    });
+    $("btnClearCfg").addEventListener("click", function(){ try { localStorage.removeItem(LS_CFG); } catch(e){} GAS_URL = ""; GAS_DRIVE_FOLDER_ID = ""; GAS_SHEET_ID = ""; refreshSyncBadge(); renderConfig(); toast("Voltou ao modo local."); });
+    $("btnCopyGas").addEventListener("click", function(){
+      var txt = $("gasCode").textContent;
+      if(navigator.clipboard) navigator.clipboard.writeText(txt).then(function(){ toast("Código do Apps Script copiado."); });
+      else toast("Selecione o código e copie manualmente.");
+    });
+    $("btnExport").addEventListener("click", function(){
+      download("analise-atendimento-backup.json", new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), calls: calls }, null, 2)], { type: "application/json" }));
+      toast("Backup exportado.");
+    });
+    $("fileImport").addEventListener("change", function(){
+      var f = this.files && this.files[0]; if(!f) return;
+      f.text().then(function(txt){
+        try { var data = JSON.parse(txt); var arr = Array.isArray(data) ? data : data.calls;
+          if(!Array.isArray(arr)) throw new Error("formato");
+          var ids = {}; calls.forEach(function(c){ ids[c.id] = 1; });
+          var added = 0; arr.forEach(function(c){ if(c && c.id && !ids[c.id]){ c.hasAudio = false; calls.push(c); added++; } });
+          calls.sort(function(a, b){ return new Date(b.dateISO) - new Date(a.dateISO); }); persist(); renderAll();
+          toast(added ? added + " ligação(ões) importada(s)." : "Nenhuma ligação nova no arquivo.");
+        } catch(e){ toast("Arquivo inválido — importe um JSON exportado por esta ferramenta."); }
+      });
+      this.value = "";
+    });
+
+    /* ---------------- boot ---------------- */
+    function renderAll(){ fillFilters(); renderList(); renderDashboard(); renderLearn(); renderConfig(); refreshSyncBadge(); }
+    stampDraftDate();
+    renderAll();
+    syncFromGoogle();
+    </script>
+  </body>
+</html>
