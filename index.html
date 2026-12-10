@@ -1194,14 +1194,22 @@ function excluirLigacao(b) {
       try { var saved = localStorage.getItem(LS_QUALITY); if(saved && WHISPER_MODELS[saved]) q = saved; } catch(e){}
       return q;
     }
-    var whisperPipePromise = null, whisperPipeModel = null;
-    function loadWhisper(){
-      var modelId = WHISPER_MODELS[getWhisperQuality()].id;
-      if(whisperPipePromise && whisperPipeModel === modelId) return whisperPipePromise;
-      /* A qualidade mudou nas Configurações: descarta o pipeline do
-         modelo antigo para carregar o modelo escolhido. */
-      whisperPipePromise = null; whisperPipeModel = modelId;
-      whisperPipePromise = ensureTransformers().then(function(T){
+    var whisperPipePromise = null, whisperPipeModel = null, whisperPipeViaWorker = false, whisperUsePage = false;
+    /* Mostra na tela o andamento do download do modelo (vale para a página e para o worker). */
+    function whisperProgress(p){
+        if(!whisperBusy) return;
+        var sink = tsSink || tsShow;
+        if(p && p.status === "progress" && typeof p.progress === "number")
+          sink("busy", "Baixando o modelo de transcrição… " + Math.round(p.progress) + "%. O modelo maior demora mais para baixar só nesta primeira vez — depois fica guardado no aparelho e não baixa de novo.", p.progress);
+        else if(p && (p.status === "initiate" || p.status === "download"))
+          sink("busy", "Baixando o modelo de transcrição (só na primeira vez)… O modelo maior demora mais para baixar só agora — depois fica guardado no aparelho.");
+        else if(p && p.status === "ready")
+          sink("busy", "Modelo pronto — transcrevendo o áudio…");
+    }
+    /* Jeito antigo: o modelo roda na própria página. Só é usado quando o
+       navegador não aceita o worker abaixo. */
+    function loadWhisperInPage(modelId){
+      return ensureTransformers().then(function(T){
         try {
           T.env.allowLocalModels = false; T.env.useBrowserCache = true;
           /* Os arquivos .wasm do motor de transcrição são buscados, por padrão,
@@ -1210,20 +1218,130 @@ function excluirLigacao(b) {
           if(tfLoadedFrom && T.env.backends && T.env.backends.onnx && T.env.backends.onnx.wasm)
             T.env.backends.onnx.wasm.wasmPaths = tfLoadedFrom.wasm;
         } catch(e){}
-        return T.pipeline("automatic-speech-recognition", modelId, {
-          progress_callback: function(p){
-            if(!whisperBusy) return;
-            var sink = tsSink || tsShow;
-            if(p && p.status === "progress" && typeof p.progress === "number")
-              sink("busy", "Baixando o modelo de transcrição… " + Math.round(p.progress) + "%. O modelo maior demora mais para baixar só nesta primeira vez — depois fica guardado no aparelho e não baixa de novo.", p.progress);
-            else if(p && (p.status === "initiate" || p.status === "download"))
-              sink("busy", "Baixando o modelo de transcrição (só na primeira vez)… O modelo maior demora mais para baixar só agora — depois fica guardado no aparelho.");
-            else if(p && p.status === "ready")
-              sink("busy", "Modelo pronto — transcrevendo o áudio…");
-          }
+        return T.pipeline("automatic-speech-recognition", modelId, { progress_callback: whisperProgress });
+      });
+    }
+    /* -------- transcrição em segundo plano (Web Worker) --------
+       Com o Whisper rodando na própria página, a tela fica parada durante
+       toda a transcrição (minutos numa ligação longa com o modelo "Mais
+       precisa") e o Chrome mostra "Página sem resposta". Foi o que
+       aconteceu no notebook do sócio em 10/12: 18 segundos de áudio já
+       travavam a página por 4 segundos seguidos. Aqui o modelo roda num
+       worker, fora da tela, e a página continua respondendo. Se o
+       navegador não aceitar o worker, a transcrição roda na página, como
+       antes. */
+    var WHISPER_WORKER_SRC = [
+      "let T = null, pipe = null, pipeModel = null;",
+      "self.onmessage = async (ev) => {",
+      "  const m = ev.data || {};",
+      "  try {",
+      "    if (m.type === 'lib') {",
+      "      if (!T) T = await import(m.url);",
+      "      if (!T || typeof T.pipeline !== 'function') throw new Error('a biblioteca carregou sem ficar disponível');",
+      "      T.env.allowLocalModels = false; T.env.useBrowserCache = true;",
+      "      if (m.wasm && T.env.backends && T.env.backends.onnx && T.env.backends.onnx.wasm) T.env.backends.onnx.wasm.wasmPaths = m.wasm;",
+      "      self.postMessage({ type: 'ok', id: m.id });",
+      "    } else if (m.type === 'model') {",
+      "      if (!pipe || pipeModel !== m.model) {",
+      "        pipe = null;",
+      "        pipe = await T.pipeline('automatic-speech-recognition', m.model, { progress_callback: (p) => self.postMessage({ type: 'progress', id: m.id, p: { status: p && p.status, progress: p && p.progress } }) });",
+      "        pipeModel = m.model;",
+      "      }",
+      "      self.postMessage({ type: 'ok', id: m.id });",
+      "    } else if (m.type === 'run') {",
+      "      const out = await pipe(m.audio, m.options);",
+      "      self.postMessage({ type: 'ok', id: m.id, text: (out && out.text) || '' });",
+      "    }",
+      "  } catch (e) { self.postMessage({ type: 'error', id: m.id, message: String((e && e.message) || e) }); }",
+      "};"
+    ].join("\n");
+    var whisperWorker = null, whisperWorkerSeq = 0, whisperWorkerWaiting = {}, whisperWorkerLib = null;
+    function workerError(msg){ var e = new Error(msg); e.workerFailed = true; return e; }
+    function startWhisperWorker(){
+      if(whisperWorker) return whisperWorker;
+      if(typeof Worker === "undefined" || typeof Blob === "undefined" || !window.URL || !URL.createObjectURL) throw workerError("este navegador não tem worker");
+      var w;
+      try { w = new Worker(URL.createObjectURL(new Blob([WHISPER_WORKER_SRC], { type: "text/javascript" })), { type: "module" }); }
+      catch(e){ throw workerError("o navegador recusou o worker"); }
+      w.onmessage = function(ev){
+        var m = ev.data || {}, waiting = whisperWorkerWaiting[m.id];
+        if(!waiting) return;
+        if(m.type === "progress"){ if(waiting.onProgress) waiting.onProgress(m.p); return; }
+        delete whisperWorkerWaiting[m.id];
+        if(m.type === "error") waiting.reject(new Error(m.message || "erro na transcrição")); else waiting.resolve(m);
+      };
+      w.onerror = function(ev){
+        if(ev && ev.preventDefault) ev.preventDefault();
+        stopWhisperWorker("o worker de transcrição parou");
+      };
+      whisperWorker = w;
+      return w;
+    }
+    /* Para o worker (erro ou falta de suporte): quem esperava recebe erro e
+       a próxima transcrição carrega o worker de novo. */
+    function stopWhisperWorker(why){
+      var waiting = whisperWorkerWaiting; whisperWorkerWaiting = {};
+      try { if(whisperWorker) whisperWorker.terminate(); } catch(e){}
+      whisperWorker = null; whisperWorkerLib = null;
+      if(whisperPipeViaWorker){ whisperPipePromise = null; whisperPipeModel = null; whisperPipeViaWorker = false; }
+      Object.keys(waiting).forEach(function(k){ waiting[k].reject(workerError(why)); });
+    }
+    function whisperWorkerCall(msg, transfer, onProgress){
+      return new Promise(function(resolve, reject){
+        if(!whisperWorker){ reject(workerError("o worker de transcrição não está rodando")); return; }
+        var id = ++whisperWorkerSeq; msg.id = id;
+        whisperWorkerWaiting[id] = { resolve: resolve, reject: reject, onProgress: onProgress };
+        try { whisperWorker.postMessage(msg, transfer || []); }
+        catch(e){ delete whisperWorkerWaiting[id]; reject(workerError("não consegui falar com o worker")); }
+      });
+    }
+    /* Carrega a biblioteca dentro do worker, tentando as mesmas fontes da página. */
+    function ensureWorkerLib(){
+      if(whisperWorkerLib) return whisperWorkerLib;
+      startWhisperWorker();
+      var chain = Promise.reject(new Error("início das tentativas"));
+      TF_SOURCES.forEach(function(src, i){
+        chain = chain.catch(function(err){
+          if(err && err.workerFailed) throw err;
+          whisperStatus("busy", "Carregando a biblioteca de transcrição — tentativa " + (i + 1) + " de " + TF_SOURCES.length + " (" + src.nome + ")…");
+          var timer;
+          return Promise.race([
+            whisperWorkerCall({ type: "lib", url: src.url, wasm: src.wasm }),
+            new Promise(function(_, reject){ timer = setTimeout(function(){ reject(new Error("tempo esgotado")); }, 45000); })
+          ]).then(function(){ clearTimeout(timer); tfLoadedFrom = src; }, function(e){ clearTimeout(timer); throw e; });
         });
       });
-      whisperPipePromise.catch(function(){ whisperPipePromise = null; whisperPipeModel = null; });
+      whisperWorkerLib = chain.catch(function(err){
+        whisperWorkerLib = null;
+        if(err && err.workerFailed) throw err;
+        var e = new Error("nenhuma fonte da biblioteca de transcrição respondeu"); e.libFailed = true; throw e;
+      });
+      return whisperWorkerLib;
+    }
+    function loadWhisperInWorker(modelId){
+      return ensureWorkerLib().then(function(){
+        return whisperWorkerCall({ type: "model", model: modelId }, null, whisperProgress);
+      }).then(function(){
+        /* mesmo formato do pipeline da biblioteca: pipe(áudio, opções) → { text } */
+        return function(audio, options){
+          return whisperWorkerCall({ type: "run", audio: audio, options: options }, [audio.buffer]).then(function(m){ return { text: m.text || "" }; });
+        };
+      });
+    }
+    function loadWhisper(){
+      var modelId = WHISPER_MODELS[getWhisperQuality()].id;
+      if(whisperPipePromise && whisperPipeModel === modelId) return whisperPipePromise;
+      /* A qualidade mudou nas Configurações: descarta o pipeline do
+         modelo antigo para carregar o modelo escolhido. */
+      whisperPipePromise = null; whisperPipeModel = modelId; whisperPipeViaWorker = false;
+      var viaPage = function(){ return loadWhisperInPage(modelId).then(function(pipe){ whisperPipeViaWorker = false; return pipe; }); };
+      whisperPipePromise = whisperUsePage ? viaPage() : Promise.resolve().then(function(){ return loadWhisperInWorker(modelId); })
+        .then(function(pipe){ whisperPipeViaWorker = true; return pipe; }, function(err){
+          if(!(err && err.workerFailed)) throw err;
+          /* o navegador não aceitou o worker: usa a página, como antes */
+          whisperUsePage = true; return viaPage();
+        });
+      whisperPipePromise.catch(function(){ whisperPipePromise = null; whisperPipeModel = null; whisperPipeViaWorker = false; });
       return whisperPipePromise;
     }
     /* Decodifica o áudio gravado e converte para 16 kHz mono (formato do Whisper) */
