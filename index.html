@@ -222,7 +222,7 @@
           <div class="card">
             <h3>Ou envie uma gravação que já existe</h3>
             <p class="hint">Se a ligação foi gravada por outro aplicativo, envie o arquivo de áudio aqui: o site tenta transcrever o áudio automaticamente. Se não conseguir, cole a transcrição (ou um resumo fiel da conversa) no campo de transcrição do formulário.</p>
-            <input type="file" id="fileAudio" accept="audio/*" />
+            <input type="file" id="fileAudio" accept="audio/*,.mp3,.wav,.m4a,.ogg,.opus,.webm" />
           </div>
 
           <form class="card" id="draftForm">
@@ -919,7 +919,16 @@ function excluirLigacao(b) {
         var AC = window.AudioContext || window.webkitAudioContext;
         if(!AC) return Promise.reject(new Error("AudioContext indisponível neste navegador"));
         var ctx = new AC();
-        return ctx.decodeAudioData(buf.slice(0)).then(function(audioBuf){
+        /* Se o navegador não conseguir decodificar o arquivo (formato não
+           suportado ou arquivo danificado), marca o erro como decodeFailed
+           para as telas mostrarem uma mensagem clara em português, em vez
+           do texto técnico do navegador ("Unable to decode audio data"). */
+        var decoded = ctx.decodeAudioData(buf.slice(0)).catch(function(){
+          var e = new Error("Não consegui ler este arquivo de áudio (formato não suportado ou arquivo danificado). Tente outro arquivo de áudio ou cole a transcrição no campo abaixo.");
+          e.decodeFailed = true;
+          throw e;
+        });
+        return decoded.then(function(audioBuf){
           try { ctx.close(); } catch(e){}
           var target = 16000;
           if(audioBuf.sampleRate === target && audioBuf.numberOfChannels === 1) return audioBuf.getChannelData(0).slice();
@@ -963,6 +972,8 @@ function excluirLigacao(b) {
           if(err && err.libFailed){
             tsShow("error", LIB_FAIL_MSG + " Se houver transcrição ao vivo, ela já está no campo. Para tentar carregar a biblioteca de novo, toque em “Usar a transcrição automática”.");
             $("btnUseWhisper").hidden = false;
+          } else if(err && err.decodeFailed){
+            tsShow("error", err.message);
           } else {
             tsShow("error", "A transcrição automática falhou neste aparelho (" + (err && err.message ? err.message : "erro desconhecido") + "). Digite ou cole a transcrição no campo abaixo — dá para salvar e analisar do mesmo jeito.");
           }
@@ -997,6 +1008,33 @@ function excluirLigacao(b) {
     });
     $("fileAudio").addEventListener("change", function(){
       var f = this.files && this.files[0]; if(!f) return;
+      var input = this;
+      var name = (f.name || "").toLowerCase();
+      var type = (f.type || "").toLowerCase();
+      var isAudio = type.indexOf("audio/") === 0 || /\.(mp3|wav|m4a|ogg|opus|webm)$/.test(name);
+      var isText = type.indexOf("text/") === 0 || /\.(txt|md|text|log|csv)$/.test(name);
+      /* Arquivo de texto (.txt e afins): não é áudio — o conteúdo entra
+         direto no campo de transcrição, sem tentar decodificar. */
+      if(isText && !isAudio){
+        pendingBlob = null; pendingDuration = 0; finalTranscript = ""; whisperText = ""; $("btnUseWhisper").hidden = true;
+        showDraft($("fTranscript").value);
+        f.text().then(function(txt){
+          $("fTranscript").value = txt; draftAutoText = txt;
+          tsShow("done", "✅ O texto do arquivo foi carregado como transcrição da conversa. Confira no campo abaixo, preencha os dados da ligação e salve para gerar a análise.");
+          toast("Transcrição carregada do arquivo: " + f.name);
+        }).catch(function(){
+          tsShow("error", "Não consegui ler o conteúdo deste arquivo de texto. Cole o texto da transcrição direto no campo Transcrição da conversa.");
+        });
+        input.value = "";
+        return;
+      }
+      /* Nem áudio nem texto: explica claramente o que enviar. */
+      if(!isAudio){
+        showDraft($("fTranscript").value);
+        tsShow("error", "Esse arquivo não é um áudio. Envie um arquivo de áudio (MP3, WAV, M4A, OGG ou WebM) ou, se você tem a transcrição escrita, envie um arquivo .txt ou cole o texto no campo Transcrição da conversa.");
+        input.value = "";
+        return;
+      }
       pendingBlob = f; pendingDuration = 0; finalTranscript = "";
       showDraft($("fTranscript").value);
       transcribeAudio(f);
@@ -1160,6 +1198,8 @@ function excluirLigacao(b) {
         whisperBusy = false; tsSink = null;
         if(err && err.libFailed){
           dTsShow("error", LIB_FAIL_MSG + " Toque em “Transcrever agora” para tentar de novo, ou digite/cole a transcrição no campo abaixo e toque em Salvar transcrição.");
+        } else if(err && err.decodeFailed){
+          dTsShow("error", err.message);
         } else {
           dTsShow("error", "A transcrição automática falhou: " + (err && err.message ? err.message : "erro desconhecido") + ". O áudio continua salvo — digite ou cole a transcrição no campo abaixo e toque em Salvar transcrição.");
         }
