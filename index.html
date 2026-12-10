@@ -259,7 +259,7 @@
               <div><label class="f" for="fOutcome">Resultado da ligação</label>
                 <select id="fOutcome">
                   <option value="fechou">✅ Fechou a venda</option>
-                  <option value="nao_fechou">❌ Não fechou</option>
+                  <option value="nao_fechou" selected>❌ Não fechou</option>
                   <option value="retorno">🔁 Ficou de retornar / pensar</option>
                 </select>
                 <p class="detect-hint" id="fOutcomeDetectHint" hidden>resultado detectado automaticamente — confira se está certo</p>
@@ -668,22 +668,40 @@ function excluirLigacao(b) {
       }
       return null;
     }
-    var OUTCOME_FECHOU = ["fechou", "fechado", "vou querer", "quero os frascos", "pode mandar", "pode enviar", "confirmo o pedido", "vou comprar", "vou ficar com", "pode reservar", "confirmar o pedido", "fechar o pedido"];
-    var OUTCOME_NAO = ["vou pensar", "nao vou querer", "nao tenho interesse", "nao posso agora", "depois eu ligo", "nao vou fechar", "nao quero comprar"];
-    var OUTCOME_RETORNO = ["vou confirmar", "falo com minha esposa", "falo com meu marido", "falar com minha esposa", "falar com meu marido", "falo com minha mulher", "falar com minha mulher", "me chama amanha", "vou ver e te retorno", "preciso pensar e te falo", "vou ver e retorno", "te retorno", "preciso confirmar", "vou falar com"];
+    /* Resultado da ligação, lido da transcrição. Toda venda tem o Gabriel
+       anotando os dados do pedido (CPF ou CEP, mais endereço, bairro, nome
+       completo...). "Ficou de retornar" aparece no fim da conversa ("te
+       retorno", "me liga", "que horário"). Sem nenhum dos dois, a ligação não
+       fechou. Conferido nas 48 ligações do cofre com resultado conhecido. */
+    var OUTCOME_DADOS_PEDIDO = ["cpf", "cep", "bairro", "endereco", "numero da casa", "ponto de referencia", "data de nascimento", "nome completo"];
+    var OUTCOME_DADOS_CHAVE = ["cpf", "cep"];
+    var OUTCOME_RETORNO = ["retorno", "retornar", "te ligo", "me liga", "volto a ligar", "ligo de novo", "conversar com", "vou pensar", "preciso pensar", "horario", "que horas"];
+    /* Posição da última vez que a expressão aparece como palavra inteira
+       (assim "retornou" não conta como "retorno" e "percepção" não conta
+       como "CEP"); -1 se não aparece. O texto já vem normalizado. */
+    function lastWordIndex(t, w){
+      var re = new RegExp("\\b" + w.replace(/ /g, "\\s+") + "\\b", "g"), m, last = -1;
+      while((m = re.exec(t)) !== null){ last = m.index; }
+      return last;
+    }
     function detectOutcome(text){
       if(!text || !String(text).trim()) return null;
-      var f = countHits(text, OUTCOME_FECHOU);
-      var n = countHits(text, OUTCOME_NAO);
-      var r = countHits(text, OUTCOME_RETORNO);
-      /* "preciso pensar e te falo" / retorno tem prioridade sobre o
-         "vou pensar" genérico quando os dois aparecem. */
-      if(!f && !n && !r) return null;
-      if(f > 0 && f >= r && f >= n) return "fechou";
-      if(r > 0 && r >= n) return "retorno";
-      if(n > 0) return "nao_fechou";
-      if(r > 0) return "retorno";
-      return null;
+      var t = norm(text), len = t.length;
+      var dados = 0, chave = false, fimDados = -1, fimRetorno = -1;
+      OUTCOME_DADOS_PEDIDO.forEach(function(w){
+        var i = lastWordIndex(t, w);
+        if(i < 0) return;
+        dados++;
+        if(OUTCOME_DADOS_CHAVE.indexOf(w) >= 0) chave = true;
+        if(i > fimDados) fimDados = i;
+      });
+      OUTCOME_RETORNO.forEach(function(w){ var i = lastWordIndex(t, w); if(i > fimRetorno) fimRetorno = i; });
+      /* combinou de retornar já na parte final da conversa (últimos 40%) */
+      var retornoNoFim = fimRetorno >= 0 && fimRetorno >= len * 0.6;
+      if(chave && dados >= 3) return "fechou";
+      if(chave && dados >= 2 && !(retornoNoFim && fimRetorno > fimDados)) return "fechou";
+      if(retornoNoFim) return "retorno";
+      return "nao_fechou";
     }
     function detectNameAndOutcome(text){ return { name: detectClientName(text), outcome: detectOutcome(text) }; }
     function isUnnamedCall(c){ return !c.clientName || !String(c.clientName).trim() || norm(c.clientName) === "cliente sem nome"; }
@@ -1429,7 +1447,7 @@ function excluirLigacao(b) {
         + '</div>'
         + '<div class="grid2">'
         + '<div><label class="f">Data e hora da ligação</label><input type="datetime-local" class="b-date" value="' + esc(toLocalInputValue(item.dateISO || new Date().toISOString())) + '" />' + (item.dateFromFilename ? '<p class="detect-hint b-date-hint">data detectada do nome do arquivo — confira se está certo</p>' : '') + '</div>'
-        + '<div><label class="f">Resultado da ligação</label><select class="b-outcome"><option value="fechou">✅ Fechou a venda</option><option value="nao_fechou">❌ Não fechou</option><option value="retorno">🔁 Ficou de retornar / pensar</option></select><p class="detect-hint b-outcome-hint" hidden>resultado detectado automaticamente — confira se está certo</p></div>'
+        + '<div><label class="f">Resultado da ligação</label><select class="b-outcome"><option value="fechou">✅ Fechou a venda</option><option value="nao_fechou" selected>❌ Não fechou</option><option value="retorno">🔁 Ficou de retornar / pensar</option></select><p class="detect-hint b-outcome-hint" hidden>resultado detectado automaticamente — confira se está certo</p></div>'
         + '</div>'
         + '<label class="f">Transcrição da conversa</label><textarea class="b-transcript" placeholder="A transcrição deste arquivo entra aqui. Você pode corrigir, completar ou colar outro texto."></textarea>'
         + '<div class="row" style="margin-top:12px"><button type="button" class="btn primary b-save">Salvar e analisar</button><button type="button" class="btn ghost b-remove">Remover</button></div>';
@@ -1539,7 +1557,7 @@ function excluirLigacao(b) {
       this.value = "";
     });
     $("btnSaveAllBatch").addEventListener("click", saveAllBatch);
-    $("btnDiscardDraft").addEventListener("click", function(){ pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; var hn1 = $("fClientDetectHint"); if(hn1) hn1.hidden = true; var ho1 = $("fOutcomeDetectHint"); if(ho1) ho1.hidden = true; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado."; toast("Formulário limpo."); });
+    $("btnDiscardDraft").addEventListener("click", function(){ pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; $("fOutcome").value = "nao_fechou"; var hn1 = $("fClientDetectHint"); if(hn1) hn1.hidden = true; var ho1 = $("fOutcomeDetectHint"); if(ho1) ho1.hidden = true; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado."; toast("Formulário limpo."); });
 
     $("draftForm").addEventListener("submit", function(ev){
       ev.preventDefault();
@@ -1563,7 +1581,7 @@ function excluirLigacao(b) {
       var gasPromise = gasSaveCall(call, pendingBlob);
       pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; stampDraftDate();
       $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true;
-      $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = "";
+      $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; $("fOutcome").value = "nao_fechou";
       var hn2 = $("fClientDetectHint"); if(hn2) hn2.hidden = true; var ho2 = $("fOutcomeDetectHint"); if(ho2) ho2.hidden = true;
       $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece.";
       renderAll(); gotoView("ligacoes"); openCall(call.id);
