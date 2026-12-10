@@ -157,6 +157,9 @@
       .inline-analysis h4{ margin:14px 0 6px; font-size:.95rem; font-family:"Archivo",sans-serif; }
       .inline-analysis h4:first-child{ margin-top:0; }
       .batch-progress{ font-weight:700; margin:12px 0 4px; }
+      .batch-save-all-wrap{ margin-top:14px; }
+      .batch-save-all{ width:100%; min-height:54px; font-size:1.05rem; }
+      .batch-card.saved{ border-color:var(--good); }
       .batch-card{ border:2px solid var(--accent-soft); }
       .batch-card h4{ margin:0 0 4px; word-break:break-word; }
       .batch-file-name{ font-size:.88rem; color:var(--muted); word-break:break-all; }
@@ -236,6 +239,10 @@
             <p class="hint">Se a ligação foi gravada por outro aplicativo, envie um ou vários arquivos de uma vez aqui (áudios e/ou arquivos .txt com a transcrição): cada arquivo vira uma ligação separada, com seu próprio cartão abaixo para você preencher e salvar um por um, sem misturar. Os áudios são transcritos um por vez; os .txt já entram como transcrição.</p>
             <input type="file" id="fileAudio" accept="audio/*,.mp3,.wav,.m4a,.ogg,.opus,.webm,.txt,text/plain" multiple />
             <div class="batch-progress" id="batchProgress" role="status" aria-live="polite" hidden></div>
+            <div class="batch-save-all-wrap" id="batchSaveAllWrap" hidden>
+              <button type="button" class="btn primary batch-save-all" id="btnSaveAllBatch">Salvar e analisar todos os arquivos</button>
+            </div>
+            <div class="batch-progress" id="batchSaveAllStatus" role="status" aria-live="polite" hidden></div>
             <div id="batchContainer"></div>
           </div>
 
@@ -1027,6 +1034,83 @@ function excluirLigacao(b) {
        vez, em fila, mostrando "Transcrevendo arquivo X de Y...". Os .txt
        entram direto como transcrição. */
     var batchItems = [];
+    var batchSavingAll = false;
+    function batchPendingItems(){
+      return batchItems.filter(function(x){ return !x.saved; });
+    }
+    function updateSaveAllVisibility(){
+      var wrap = $("batchSaveAllWrap");
+      if(!wrap) return;
+      wrap.hidden = batchPendingItems().length === 0;
+    }
+    /* Salva e analisa UM cartão do lote usando os dados preenchidos nele
+       (nome vazio vira "Cliente sem nome"; resultado não escolhido mantém
+       o padrão do select). Salva no aparelho e, com o Google conectado,
+       também na Planilha/Drive. Marca o item como salvo. */
+    function doSaveBatchItem(item, card){
+      var transcript = card.querySelector(".b-transcript").value.trim();
+      var outcome = card.querySelector(".b-outcome").value;
+      var clientName = card.querySelector(".b-client").value.trim() || "Cliente sem nome";
+      var phone = card.querySelector(".b-phone").value.trim();
+      var res = analyzeCall(transcript, outcome);
+      var blobForSave = item.isAudio ? item.file : null;
+      var call = { id: uid(), dateISO: new Date().toISOString(), clientName: clientName, clientPhone: phone, durationSec: 0, transcript: transcript, outcome: outcome, scores: res.scores, overall: res.overall, objections: res.objections, analysis: res.analysis, paymentStatus: outcome === "fechou" ? "pendente" : "na", frustrateReason: "", frustrateNotes: "", frustrateAnalysis: "", hasAudio: !!blobForSave, audioUrl: "" };
+      calls.unshift(call); persist();
+      if(blobForSave){ idbPut(call.id, blobForSave); }
+      var localOnly = !gasOn();
+      var gasPromise = gasSaveCall(call, blobForSave);
+      item.saved = true;
+      return { call: call, localOnly: localOnly, gasPromise: gasPromise };
+    }
+    function markBatchCardSaved(item, card){
+      card.classList.add("saved");
+      var saveBtn = card.querySelector(".b-save");
+      if(saveBtn){ saveBtn.textContent = "✅ Salvo e analisado"; saveBtn.disabled = true; }
+      [".b-client", ".b-phone", ".b-outcome", ".b-transcript"].forEach(function(sel){
+        var el = card.querySelector(sel); if(el) el.disabled = true;
+      });
+      batchStatusShow(item.id, "done", "✅ Ligação salva e analisada.");
+    }
+    /* Botão "Salvar e analisar todos os arquivos": salva e analisa todos
+       os cartões pendentes de uma vez, um por um (aguardando o envio ao
+       Google de cada um antes do próximo), mostrando o progresso e, no
+       final, um resumo. Cartões já salvos não entram de novo. */
+    function saveAllBatch(){
+      if(batchSavingAll) return;
+      var pending = batchPendingItems().filter(function(item){
+        return !!document.querySelector('[data-batch-id="' + item.id + '"]');
+      });
+      if(!pending.length){ updateSaveAllVisibility(); return; }
+      batchSavingAll = true;
+      var btn = $("btnSaveAllBatch"); if(btn) btn.disabled = true;
+      var status = $("batchSaveAllStatus");
+      var total = pending.length, done = 0, anyLocalOnly = false, anyGasFail = false;
+      var chain = Promise.resolve();
+      pending.forEach(function(item, idx){
+        chain = chain.then(function(){
+          var card = document.querySelector('[data-batch-id="' + item.id + '"]');
+          if(!card || item.saved) return;
+          if(status){ status.hidden = false; status.textContent = "Salvando e analisando " + (idx + 1) + " de " + total + "…"; }
+          var r = doSaveBatchItem(item, card);
+          if(r.localOnly) anyLocalOnly = true;
+          markBatchCardSaved(item, card);
+          done++;
+          if(r.gasPromise && typeof r.gasPromise.then === "function"){
+            return r.gasPromise.then(function(ok){ if(!ok && !r.localOnly) anyGasFail = true; });
+          }
+        });
+      });
+      chain.then(function(){
+        batchSavingAll = false;
+        if(btn) btn.disabled = false;
+        renderAll();
+        updateSaveAllVisibility();
+        var summary = done === 1 ? "✅ 1 ligação salva e analisada." : ("✅ " + done + " ligações salvas e analisadas.");
+        if(status){ status.hidden = false; status.textContent = summary; }
+        toast(summary.replace("✅ ", ""));
+        if(anyLocalOnly || anyGasFail) showLocalOnlyWarning();
+      });
+    }
     function batchStatusShow(itemId, kind, msg, pct){
       var card = document.querySelector('[data-batch-id="' + itemId + '"]');
       if(!card) return;
@@ -1080,27 +1164,21 @@ function excluirLigacao(b) {
       card.querySelector(".b-remove").addEventListener("click", function(){
         batchItems = batchItems.filter(function(x){ return x.id !== item.id; });
         card.remove();
+        updateSaveAllVisibility();
         if(!batchItems.length){ var bp = $("batchProgress"); if(bp){ bp.hidden = true; bp.textContent = ""; } }
         toast("Cartão removido: " + item.fileName);
       });
       card.querySelector(".b-save").addEventListener("click", function(){
-        var transcript = card.querySelector(".b-transcript").value.trim();
-        var outcome = card.querySelector(".b-outcome").value;
-        var clientName = card.querySelector(".b-client").value.trim() || "Cliente sem nome";
-        var phone = card.querySelector(".b-phone").value.trim();
-        var res = analyzeCall(transcript, outcome);
-        var blobForSave = item.isAudio ? item.file : null;
-        var call = { id: uid(), dateISO: new Date().toISOString(), clientName: clientName, clientPhone: phone, durationSec: 0, transcript: transcript, outcome: outcome, scores: res.scores, overall: res.overall, objections: res.objections, analysis: res.analysis, paymentStatus: outcome === "fechou" ? "pendente" : "na", frustrateReason: "", frustrateNotes: "", frustrateAnalysis: "", hasAudio: !!blobForSave, audioUrl: "" };
-        calls.unshift(call); persist();
-        if(blobForSave){ idbPut(call.id, blobForSave); }
-        var localOnly = !gasOn();
-        var gp = gasSaveCall(call, blobForSave);
+        if(item.saved) return;
+        var r = doSaveBatchItem(item, card);
+        var call = r.call;
         batchItems = batchItems.filter(function(x){ return x.id !== item.id; });
         card.remove();
+        updateSaveAllVisibility();
         renderAll();
-        if(localOnly){ showLocalOnlyWarning(); }
-        else if(gp && typeof gp.then === "function"){ gp.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); }
-        toast("Ligação salva e analisada: " + clientName);
+        if(r.localOnly){ showLocalOnlyWarning(); }
+        else if(r.gasPromise && typeof r.gasPromise.then === "function"){ r.gasPromise.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); }
+        toast("Ligação salva e analisada: " + call.clientName);
         if(!batchItems.length){
           var bp2 = $("batchProgress"); if(bp2){ bp2.hidden = true; bp2.textContent = ""; }
           gotoView("ligacoes"); openCall(call.id);
@@ -1117,10 +1195,11 @@ function excluirLigacao(b) {
         var type = (f.type || "").toLowerCase();
         var isAudio = type.indexOf("audio/") === 0 || /\.(mp3|wav|m4a|ogg|opus|webm)$/.test(name);
         var isText = !isAudio && (type.indexOf("text/") === 0 || /\.(txt|md|text|log|csv)$/.test(name));
-        var item = { id: uid() + "b", file: f, fileName: f.name || "arquivo", isAudio: isAudio, isText: isText, transcript: "" };
+        var item = { id: uid() + "b", file: f, fileName: f.name || "arquivo", isAudio: isAudio, isText: isText, transcript: "", saved: false };
         batchItems.push(item); newItems.push(item);
         createBatchCard(item);
       });
+      updateSaveAllVisibility();
       var bp = $("batchProgress");
       if(bp){ bp.hidden = false; bp.textContent = total > 1 ? ("Recebidos " + total + " arquivos — cada um virou um cartão abaixo. Processando um por vez…") : "Arquivo recebido — veja o cartão abaixo."; }
       // Processa em fila, um por vez
@@ -1169,7 +1248,7 @@ function excluirLigacao(b) {
       });
       chain.then(function(){
         if(bp && batchItems.length){
-          bp.textContent = total > 1 ? ("Pronto — " + total + " arquivos processados. Confira cada cartão abaixo e salve um por um.") : "Pronto — confira o cartão abaixo e salve.";
+          bp.textContent = total > 1 ? ("Pronto — " + total + " arquivos processados. Confira cada cartão abaixo: salve um por um ou use o botão \"Salvar e analisar todos os arquivos\".") : "Pronto — confira o cartão abaixo e salve.";
         }
       });
       // Rola até o primeiro cartão novo
@@ -1183,6 +1262,7 @@ function excluirLigacao(b) {
       processBatchFiles(files);
       this.value = "";
     });
+    $("btnSaveAllBatch").addEventListener("click", saveAllBatch);
     $("btnDiscardDraft").addEventListener("click", function(){ pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado."; toast("Formulário limpo."); });
 
     $("draftForm").addEventListener("submit", function(ev){
