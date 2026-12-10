@@ -293,6 +293,7 @@
             </div>
           </div>
           <div class="local-warn" id="localSaveWarn" role="alert" hidden>⚠️ <strong>Ligação salva só neste aparelho.</strong> Ela <strong>não foi para a Planilha Google nem para o Drive</strong>. Para enviar, confira a conexão do Google na aba <strong>Configurações</strong> e atualize a página — com o Google conectado, as próximas ligações sobem automaticamente.</div>
+          <div class="local-warn" id="audioUploadWarn" role="alert" hidden>⚠️ <strong>A ligação foi salva na planilha, mas o áudio NÃO foi para o Google Drive.</strong> Confira na aba <strong>Configurações</strong>: (1) se o <strong>ID da pasta do Drive</strong> está certo; (2) se a pasta está <strong>compartilhada com a conta do Google que é dona do Apps Script</strong> (a conta onde o código foi colado). Enquanto isso, o áudio continua guardado só neste aparelho — abra a ligação e use o botão <strong>“Enviar áudio para o Drive”</strong> para tentar de novo.</div>
           <div class="card" id="callListCard"><div id="callList"></div></div>
         </section>
 
@@ -387,9 +388,16 @@ function doPost(e) {
    guarda o link na própria linha. */
 function salvarLigacao(b) {
   var audioLink = b.audioLink || "";
+  var audioError = "";
   if (b.audioBase64) {
-    var res = salvarAudio(b);
-    if (res.ok) audioLink = res.link;
+    /* Se o envio do áudio falhar (pasta do Drive não encontrada ou
+       sem permissão para a conta do script), a ligação AINDA é
+       salva na planilha, sem o link do áudio, e o motivo volta
+       para o site no campo audioError — a ligação não se perde. */
+    try {
+      var res = salvarAudio(b);
+      if (res.ok) audioLink = res.link;
+    } catch (e) { audioError = String((e && e.message) || e); }
   }
   var linha = [b.id, b.data, b.cliente, b.telefone, b.duracao || 0,
     b.transcricao, b.resultado, b.nota, b.notas, b.objecoes,
@@ -402,11 +410,11 @@ function salvarLigacao(b) {
     if (String(ids[i][0]) === String(b.id)) {
       if (!audioLink) linha[15] = sh.getRange(i + 1, 16).getValue();
       sh.getRange(i + 1, 1, 1, linha.length).setValues([linha]);
-      return { ok: true, id: b.id, audioLink: linha[15] };
+      return { ok: true, id: b.id, audioLink: linha[15], audioError: audioError };
     }
   }
   sh.appendRow(linha);
-  return { ok: true, id: b.id, audioLink: audioLink };
+  return { ok: true, id: b.id, audioLink: audioLink, audioError: audioError };
 }
 
 /* Salva o arquivo de áudio na pasta do Drive e devolve o link */
@@ -561,6 +569,11 @@ function excluirLigacao(b) {
     function shortWarnHtml(){ return '<div class="short-warn" role="alert">⚠️ <strong>Transcrição muito curta para uma análise detalhada</strong> — grave uma ligação real ou cole a transcrição completa. Com tão pouco texto não dá para avaliar a conversa: qualquer nota ou texto automático desta tela <strong>não é uma avaliação real</strong> desta ligação.</div>'; }
     function localWarnHtml(){ return '<div class="local-warn" role="alert">⚠️ <strong>Ligação salva só neste aparelho.</strong> Ela <strong>não foi para a Planilha Google nem para o Drive</strong>. Para enviar, confira a conexão do Google na aba <strong>Configurações</strong> e atualize a página.</div>'; }
     function showLocalOnlyWarning(){ var b = $("localSaveWarn"); if(b) b.hidden = false; var d = $("detailLocalWarn"); if(d) d.innerHTML = localWarnHtml(); }
+    /* A ligação foi salva na planilha, mas o áudio não subiu para o
+       Drive (pasta não encontrada ou sem permissão): aviso claro com
+       o que conferir, em vez de falhar em silêncio. */
+    function audioWarnHtml(){ return '<div class="local-warn" role="alert">⚠️ <strong>A ligação foi salva na planilha, mas o áudio NÃO foi para o Google Drive.</strong> Confira na aba <strong>Configurações</strong>: (1) se o <strong>ID da pasta do Drive</strong> está certo; (2) se a pasta está <strong>compartilhada com a conta do Google que é dona do Apps Script</strong> (a conta onde o código foi colado). O áudio continua guardado neste aparelho.</div>'; }
+    function showAudioUploadWarning(){ var b = $("audioUploadWarn"); if(b) b.hidden = false; var d = $("detailAudioWarn"); if(d) d.innerHTML = audioWarnHtml(); toast("Ligação salva, mas o áudio não foi para o Drive — confira o ID da pasta em Configurações."); }
     function findSnippet(text, words){ var lines = String(text || "").split(/(?<=[.!?])\s+|\n+/); for(var i = 0; i < lines.length; i++){ if(hasAny(lines[i], words) && lines[i].trim().length > 8) return lines[i].trim().slice(0, 220); } return ""; }
 
     /* ---------------- detecção automática: nome, resultado e data ----------------
@@ -775,7 +788,7 @@ function excluirLigacao(b) {
       function send(){
         return fetch(cfg.gasUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) })
           .then(function(r){ return r.json().catch(function(){ return null; }); })
-          .then(function(res){ if(res && res.audioLink && res.audioLink !== call.audioUrl){ call.audioUrl = res.audioLink; persist(); renderList(); } return true; })
+          .then(function(res){ if(res && res.audioLink && res.audioLink !== call.audioUrl){ call.audioUrl = res.audioLink; persist(); renderList(); } if(res && res.audioError){ showAudioUploadWarning(); } return true; })
           .catch(function(){ return false; });
       }
       if(call.audioUrl || !cfg.driveFolderId) return send();
@@ -1717,6 +1730,39 @@ function excluirLigacao(b) {
       });
     }
 
+    /* -------- enviar só o áudio para o Drive (detalhe da ligação) --------
+       Para ligações cujo áudio ficou só neste aparelho (o envio falhou
+       na hora de salvar — pasta do Drive não encontrada ou sem
+       permissão): envia o áudio guardado no IndexedDB para a pasta do
+       Drive via Apps Script e grava o link devolvido na ligação e na
+       planilha (o gasSaveCall atualiza a linha). Avisa se deu certo
+       ou se falhou, com o que conferir. */
+    function uploadAudioToDrive(c){
+      var btn = $("btnUploadAudio");
+      if(!gasOn()){ dTsShow("error", "O Google não está conectado neste aparelho — conecte na aba Configurações antes de enviar o áudio."); return; }
+      if(btn){ btn.disabled = true; btn.textContent = "Enviando…"; }
+      dTsShow("busy", "Enviando o áudio para a pasta do Google Drive…");
+      idbGet(c.id).then(function(blob){
+        if(!blob){
+          dTsShow("error", "Não encontrei o áudio desta ligação guardado neste aparelho — ele pode estar no aparelho onde a ligação foi gravada.");
+          if(btn){ btn.disabled = false; btn.textContent = "☁️ Enviar áudio para o Drive"; }
+          return;
+        }
+        gasSaveCall(c, blob).then(function(){
+          if(c.audioUrl){
+            toast("✅ Áudio enviado para o Google Drive.");
+            renderAll();
+            var dlg = $("callDialog"); if(dlg.open) dlg.close();
+            openCall(c.id);
+          } else {
+            showAudioUploadWarning();
+            dTsShow("error", "A ligação está salva, mas o áudio NÃO foi para o Google Drive. Confira na aba Configurações: (1) se o ID da pasta do Drive está certo; (2) se a pasta está compartilhada com a conta do Google que é dona do Apps Script (a conta onde o código foi colado).");
+            if(btn){ btn.disabled = false; btn.textContent = "☁️ Enviar áudio para o Drive"; }
+          }
+        });
+      });
+    }
+
     /* ---------------- detalhe da ligação ---------------- */
     var currentCallId = null;
     function openCall(id){
@@ -1733,7 +1779,7 @@ function excluirLigacao(b) {
       var notaPill = shortCall
         ? '<span class="pill pend">Sem nota — transcrição curta</span>'
         : '<span class="pill pend">Nota geral: ' + c.overall.toFixed(1).replace(".", ",") + "</span>";
-      var topWarns = (shortCall ? shortWarnHtml() : "") + '<div id="detailLocalWarn">' + ((!c.remote && !gasOn()) ? localWarnHtml() : "") + "</div>";
+      var topWarns = (shortCall ? shortWarnHtml() : "") + '<div id="detailLocalWarn">' + ((!c.remote && !gasOn()) ? localWarnHtml() : "") + "</div>" + '<div id="detailAudioWarn"></div>';
       var analysisBody = shortCall
         ? shortWarnHtml() + '<p style="margin:0">Não há conversa suficiente nesta transcrição para avaliar a ligação — por isso não há veredito, pontos fortes ou pontos a melhorar aqui. Assim que houver uma transcrição completa (gravando uma ligação real ou colando o texto), a análise é gerada de verdade.</p>'
         : "<p>" + esc(c.analysis.verdict || "") + "</p>"
@@ -1754,7 +1800,7 @@ function excluirLigacao(b) {
         + '<div class="card" style="box-shadow:none"><h3>Análise geral</h3>' + analysisBody + "</div>"
         + '<div class="card" style="box-shadow:none"><h3>Objeções da chamada e como responder</h3>' + (objHtml || '<p class="hint">Nenhuma objeção registrada.</p>') + "</div>"
         + '<div class="card" style="box-shadow:none"><h3>Gravação e transcrição</h3><div id="audioBox"><p class="hint">' + (c.hasAudio ? "Carregando áudio…" : (c.audioUrl ? "Carregando áudio do Google Drive…" : "Sem áudio salvo nesta ligação (a análise foi feita pela transcrição).")) + '</p></div>'
-        + '<div class="row" style="margin:10px 0">' + (noTranscript && (c.hasAudio || c.audioUrl) ? '<button type="button" class="btn primary" id="btnTranscribeNow">🎙️ Transcrever agora</button>' : "") + (showDetectBtn ? '<button type="button" class="btn small" id="btnDetectSaved">🔎 Detectar nome e resultado da transcrição</button>' : "") + ((c.hasAudio || c.audioUrl) ? '<button type="button" class="btn small" id="btnDlAudio">⬇️ Baixar gravação</button>' : "") + '<button type="button" class="btn small" id="btnDlPdf">⬇️ Baixar PDF da análise</button><button type="button" class="btn small danger" id="btnDelete">Excluir ligação</button></div>'
+        + '<div class="row" style="margin:10px 0">' + (noTranscript && (c.hasAudio || c.audioUrl) ? '<button type="button" class="btn primary" id="btnTranscribeNow">🎙️ Transcrever agora</button>' : "") + (showDetectBtn ? '<button type="button" class="btn small" id="btnDetectSaved">🔎 Detectar nome e resultado da transcrição</button>' : "") + (!c.audioUrl && c.hasAudio ? '<button type="button" class="btn small" id="btnUploadAudio">☁️ Enviar áudio para o Drive</button>' : "") + ((c.hasAudio || c.audioUrl) ? '<button type="button" class="btn small" id="btnDlAudio">⬇️ Baixar gravação</button>' : "") + '<button type="button" class="btn small" id="btnDlPdf">⬇️ Baixar PDF da análise</button><button type="button" class="btn small danger" id="btnDelete">Excluir ligação</button></div>'
         + '<div class="transcribe-status" id="dTranscribeStatus" hidden><span id="dTsText" role="status"></span><div class="ts-bar" id="dTsBar" hidden><i id="dTsBarFill"></i></div></div>'
         + (noTranscript
           ? '<label class="f" for="dTranscript">Transcrição</label><textarea id="dTranscript" placeholder="Toque em “Transcrever agora” ou digite/cole aqui a transcrição da conversa…"></textarea><p class="hint">Esta ligação está <strong>sem transcrição</strong>. Use o botão <strong>Transcrever agora</strong> para gerar o texto a partir do áudio, ou digite/cole a transcrição e salve — a análise é refeita com o texto salvo.</p><div class="row" style="margin-top:10px"><button type="button" class="btn primary small" id="btnSaveTranscript">Salvar transcrição</button></div>'
@@ -1782,6 +1828,8 @@ function excluirLigacao(b) {
         renderAll(); openCall(c.id);
         toast("Detecção aplicada: " + c.clientName + (det.outcome ? " · resultado atualizado." : "."));
       });
+      var btnUploadAudio = $("btnUploadAudio");
+      if(btnUploadAudio) btnUploadAudio.addEventListener("click", function(){ uploadAudioToDrive(c); });
       var btnSaveTranscript = $("btnSaveTranscript");
       if(btnSaveTranscript) btnSaveTranscript.addEventListener("click", function(){
         var t = $("dTranscript").value.trim();
