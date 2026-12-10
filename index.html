@@ -114,6 +114,7 @@
       @media (prefers-reduced-motion: reduce){ .ts-bar.indet i{ animation:none; } }
       .hint{ font-size:.86rem; color:var(--muted); }
       .hint strong{ color:var(--ink); }
+      .detect-hint{ font-size:.8rem; color:var(--warn); font-weight:600; margin:4px 0 0; }
 
       /* ---------- stats / dashboard ---------- */
       .stat{ text-align:left; }
@@ -250,7 +251,7 @@
             <h3>Dados da ligação</h3>
             <p class="hint" style="margin-top:0">Ao parar a gravação ou enviar um áudio, os dados caem aqui. Também dá para preencher tudo manualmente: cole a transcrição, escolha o resultado e salve para gerar a análise.</p>
             <div class="grid2">
-              <div><label class="f" for="fClient">Nome do cliente</label><input type="text" id="fClient" placeholder="Ex.: José Queiroz" autocomplete="off" /></div>
+              <div><label class="f" for="fClient">Nome do cliente</label><input type="text" id="fClient" placeholder="Ex.: José Queiroz" autocomplete="off" /><p class="detect-hint" id="fClientDetectHint" hidden>nome detectado automaticamente — confira se está certo</p></div>
               <div><label class="f" for="fPhone">WhatsApp do cliente</label><input type="tel" id="fPhone" placeholder="Ex.: (84) 99999-0000" autocomplete="off" /></div>
             </div>
             <div class="grid2">
@@ -261,6 +262,7 @@
                   <option value="nao_fechou">❌ Não fechou</option>
                   <option value="retorno">🔁 Ficou de retornar / pensar</option>
                 </select>
+                <p class="detect-hint" id="fOutcomeDetectHint" hidden>resultado detectado automaticamente — confira se está certo</p>
               </div>
             </div>
             <div class="transcribe-status" id="transcribeStatus" hidden>
@@ -281,7 +283,7 @@
         <!-- ============ LIGAÇÕES ============ -->
         <section class="view" id="view-ligacoes">
           <h2>Ligações salvas</h2>
-          <p class="sub">Organizadas por ano, mês e dia. Toque numa ligação para ver a análise completa, ouvir ou baixar a gravação e registrar o pós-fechamento.</p>
+          <p class="sub">Organizadas por ano, mês e dia. Toque numa ligação para ver a análise completa, ouvir ou baixar a gravação.</p>
           <div class="card">
             <div class="filters">
               <div><label class="f" for="fltYear">Ano</label><select id="fltYear"><option value="">Todos</option></select></div>
@@ -297,7 +299,7 @@
         <!-- ============ DASHBOARD ============ -->
         <section class="view" id="view-dashboard">
           <h2>Dashboard comparativo</h2>
-          <p class="sub">Melhores e piores ligações, evolução mês a mês e o resultado do pós-fechamento (pagamento na entrega).</p>
+          <p class="sub">Melhores e piores ligações, evolução mês a mês e comparativo de resultados das ligações.</p>
           <div id="dashContent"></div>
         </section>
 
@@ -460,7 +462,7 @@ function excluirLigacao(b) {
 
           <div class="card">
             <h3>Backup dos dados (exportar / importar)</h3>
-            <p class="hint">Exporte um arquivo JSON com todas as ligações, análises e pós-fechamentos. Serve como backup e para transferir os dados para outro aparelho. As gravações de áudio ficam no aparelho onde foram gravadas e, com o Google conectado, também na pasta do Drive (o link fica guardado na planilha e na tela de detalhes de cada ligação).</p>
+            <p class="hint">Exporte um arquivo JSON com todas as ligações e análises. Serve como backup e para transferir os dados para outro aparelho. As gravações de áudio ficam no aparelho onde foram gravadas e, com o Google conectado, também na pasta do Drive (o link fica guardado na planilha e na tela de detalhes de cada ligação).</p>
             <div class="row">
               <button type="button" class="btn" id="btnExport">⬇️ Exportar JSON</button>
               <label class="btn" for="fileImport" style="cursor:pointer">⬆️ Importar JSON</label>
@@ -480,6 +482,45 @@ function excluirLigacao(b) {
     <!-- ============ DETALHE DA LIGAÇÃO ============ -->
     <dialog id="callDialog" aria-label="Detalhes da ligação">
       <div class="dlg-in" id="callDetail"></div>
+    </dialog>
+
+    <!-- ============ EDITAR LIGAÇÃO (da lista) ============ -->
+    <dialog id="editDialog" aria-label="Editar ligação">
+      <div class="dlg-in">
+        <div class="row" style="justify-content:space-between"><h3 style="margin:0">Editar ligação</h3><button type="button" class="btn small ghost" id="btnCloseEdit">✕ Fechar</button></div>
+        <label class="f" for="eClient">Nome do cliente</label>
+        <input type="text" id="eClient" placeholder="Ex.: José Queiroz" autocomplete="off" />
+        <label class="f" for="eDate">Data e hora da ligação</label>
+        <input type="datetime-local" id="eDate" />
+        <label class="f" for="eOutcome">Resultado da ligação</label>
+        <select id="eOutcome">
+          <option value="fechou">✅ Fechou a venda</option>
+          <option value="nao_fechou">❌ Não fechou</option>
+          <option value="retorno">🔁 Ficou de retornar / pensar</option>
+        </select>
+        <label class="f" for="eTranscript">Transcrição da conversa</label>
+        <textarea id="eTranscript" placeholder="Transcrição da conversa…"></textarea>
+        <p class="hint">Ao salvar, a análise é refeita com a transcrição e o resultado atualizados, e a alteração sobe para a Planilha Google quando conectado.</p>
+        <div class="row" style="margin-top:14px">
+          <button type="button" class="btn primary" id="btnSaveEdit">Salvar alterações</button>
+          <button type="button" class="btn ghost" id="btnCancelEdit">Cancelar</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- ============ EXCLUIR LIGAÇÃO (senha, da lista) ============ -->
+    <dialog id="deleteDialog" aria-label="Excluir ligação">
+      <div class="dlg-in">
+        <h3 style="margin-top:0">Excluir ligação</h3>
+        <p id="deleteDlgText">Digite a senha para excluir esta ligação. Ela será apagada deste aparelho e da Planilha Google.</p>
+        <label class="f" for="dPassword">Senha</label>
+        <input type="password" id="dPassword" inputmode="numeric" autocomplete="off" placeholder="Senha" />
+        <p class="detect-hint" id="deleteError" role="alert" hidden>Senha incorreta</p>
+        <div class="row" style="margin-top:14px">
+          <button type="button" class="btn danger" id="btnConfirmDelete">Excluir ligação</button>
+          <button type="button" class="btn ghost" id="btnCancelDelete">Cancelar</button>
+        </div>
+      </div>
     </dialog>
 
     <div class="toast" id="toast" role="status"></div>
@@ -522,6 +563,128 @@ function excluirLigacao(b) {
     function showLocalOnlyWarning(){ var b = $("localSaveWarn"); if(b) b.hidden = false; var d = $("detailLocalWarn"); if(d) d.innerHTML = localWarnHtml(); }
     function findSnippet(text, words){ var lines = String(text || "").split(/(?<=[.!?])\s+|\n+/); for(var i = 0; i < lines.length; i++){ if(hasAny(lines[i], words) && lines[i].trim().length > 8) return lines[i].trim().slice(0, 220); } return ""; }
 
+    /* ---------------- detecção automática: nome, resultado e data ----------------
+       A partir da transcrição, tenta identificar o nome do cliente e o
+       resultado da ligação. Se não der para identificar com segurança,
+       devolve null e quem chama mantém o que já estava — nunca inventa. */
+    var NAME_STOPWORDS = { "gabriel":1, "senhor":1, "senhora":1, "dona":1, "seu":1, "sua":1, "cliente":1, "amigo":1, "amiga":1, "tudo":1, "bem":1, "bom":1, "boa":1, "dia":1, "tarde":1, "noite":1, "oi":1, "ola":1, "alo":1, "obrigado":1, "obrigada":1, "sim":1, "nao":1, "aqui":1, "ele":1, "ela":1, "voce":1, "mora":1, "moro":1, "falo":1, "falando":1, "quero":1, "estou":1, "isso":1, "esse":1, "essa":1, "este":1, "esta":1, "prazer":1, "nome":1, "chamo":1, "ligando":1, "telefone":1, "whatsapp":1, "quem":1, "como":1, "quando":1, "onde":1, "porque":1, "entao":1, "agora":1, "hoje":1, "amanha":1, "doutor":1, "doutora":1, "professor":1, "professora":1, "por":1, "favor":1, "gentileza":1, "ai":1, "viu":1, "anuncio":1, "ligacao":1, "numero":1, "endereco":1, "rua":1 };
+    function cleanNameCandidate(raw){
+      if(!raw) return null;
+      var s = String(raw).replace(/["“”'«»()\[\]]/g, " ").trim();
+      s = s.split(/\s+(?:e\s+)?(?:eu\s+)?(?:moro|mora|trabalho|quero|estou|falo|preciso|sou\s+de|tenho)\b/i)[0];
+      var words = s.split(/\s+/).filter(function(w){ return w.length; });
+      var out = [];
+      for(var i = 0; i < words.length && out.length < 3; i++){
+        var w = words[i].replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'-]/g, "");
+        if(!w) break;
+        var lw = norm(w);
+        if(lw === "de" || lw === "da" || lw === "do" || lw === "das" || lw === "dos"){
+          if(out.length && i + 1 < words.length){ out.push(lw); continue; }
+          break;
+        }
+        if(NAME_STOPWORDS[lw]) break;
+        if(w.length < 2) break;
+        if(!/^[A-Za-zÀ-ÖØ-öø-ÿ]/.test(w)) break;
+        out.push(w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+      }
+      var real = out.filter(function(w){ return w !== "de" && w !== "da" && w !== "do" && w !== "das" && w !== "dos"; });
+      if(!real.length) return null;
+      if(norm(out.join(" ")).indexOf("gabriel") !== -1) return null;
+      return out.join(" ").trim();
+    }
+    function detectClientName(text){
+      if(!text || !String(text).trim()) return null;
+      var t = String(text);
+      var patterns = [
+        /pode me chamar de\s+([^\.,;!\?\n]+)/gi,
+        /o meu nome é\s+([^\.,;!\?\n]+)/gi,
+        /meu nome é\s+([^\.,;!\?\n]+)/gi,
+        /aqui é o\s+([^\.,;!\?\n]+)/gi,
+        /aqui é a\s+([^\.,;!\?\n]+)/gi,
+        /aqui é\s+([^\.,;!\?\n]+)/gi,
+        /falo com o senhor\s+([^\.,;!\?\n]+)/gi,
+        /falo com a senhora\s+([^\.,;!\?\n]+)/gi,
+        /falo com o\s+([^\.,;!\?\n]+)/gi,
+        /falo com a\s+([^\.,;!\?\n]+)/gi,
+        /prazer,?\s+(?:meu nome é\s+|aqui é o\s+|aqui é a\s+|sou o\s+|sou a\s+)?([^\.,;!\?\n]+)/gi,
+        /sou o\s+([^\.,;!\?\n]+)/gi,
+        /sou a\s+([^\.,;!\?\n]+)/gi,
+        /eu sou\s+([^\.,;!\?\n]+)/gi
+      ];
+      for(var p = 0; p < patterns.length; p++){
+        var re = patterns[p], m;
+        re.lastIndex = 0;
+        while((m = re.exec(t)) !== null){
+          var name = cleanNameCandidate(m[1]);
+          if(name) return name;
+        }
+      }
+      return null;
+    }
+    var OUTCOME_FECHOU = ["fechou", "fechado", "vou querer", "quero os frascos", "pode mandar", "pode enviar", "confirmo o pedido", "vou comprar", "vou ficar com", "pode reservar", "confirmar o pedido", "fechar o pedido"];
+    var OUTCOME_NAO = ["vou pensar", "nao vou querer", "nao tenho interesse", "nao posso agora", "depois eu ligo", "nao vou fechar", "nao quero comprar"];
+    var OUTCOME_RETORNO = ["vou confirmar", "falo com minha esposa", "falo com meu marido", "falar com minha esposa", "falar com meu marido", "falo com minha mulher", "falar com minha mulher", "me chama amanha", "vou ver e te retorno", "preciso pensar e te falo", "vou ver e retorno", "te retorno", "preciso confirmar", "vou falar com"];
+    function detectOutcome(text){
+      if(!text || !String(text).trim()) return null;
+      var f = countHits(text, OUTCOME_FECHOU);
+      var n = countHits(text, OUTCOME_NAO);
+      var r = countHits(text, OUTCOME_RETORNO);
+      /* "preciso pensar e te falo" / retorno tem prioridade sobre o
+         "vou pensar" genérico quando os dois aparecem. */
+      if(!f && !n && !r) return null;
+      if(f > 0 && f >= r && f >= n) return "fechou";
+      if(r > 0 && r >= n) return "retorno";
+      if(n > 0) return "nao_fechou";
+      if(r > 0) return "retorno";
+      return null;
+    }
+    function detectNameAndOutcome(text){ return { name: detectClientName(text), outcome: detectOutcome(text) }; }
+    function isUnnamedCall(c){ return !c.clientName || !String(c.clientName).trim() || norm(c.clientName) === "cliente sem nome"; }
+    function applyDetectedOutcomeToCall(c, outcome){
+      if(!outcome || c.outcome === outcome) return false;
+      c.outcome = outcome;
+      if(outcome === "fechou" && c.paymentStatus === "na") c.paymentStatus = "pendente";
+      if(outcome !== "fechou" && c.paymentStatus === "pendente") c.paymentStatus = "na";
+      return true;
+    }
+    /* Data da ligação a partir do nome do arquivo: aceita AAAA-MM-DD,
+       DD-MM-AAAA, DD/MM/AAAA (e variações com - _ . /) e AAAAMMDD como
+       nos áudios de WhatsApp (AUD-20261209-WA0001.opus). Hora HH:MM ou
+       HHMM entra quando houver; sem hora, usa 12:00 para não virar o dia.
+       Sem data válida no nome, devolve null (mantém a data do envio). */
+    function parseFilenameDate(fileName){
+      if(!fileName) return null;
+      var name = String(fileName);
+      function valid(y, mo, d){ return y >= 2000 && y <= 2099 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31; }
+      var y = null, mo = null, d = null, dateStr = "";
+      var m1 = /(\d{4})[-_.\/](\d{1,2})[-_.\/](\d{1,2})/.exec(name);
+      if(m1 && valid(+m1[1], +m1[2], +m1[3])){ y = +m1[1]; mo = +m1[2]; d = +m1[3]; dateStr = m1[0]; }
+      else {
+        var m2 = /(\d{1,2})[-_.\/](\d{1,2})[-_.\/](\d{4})/.exec(name);
+        if(m2 && valid(+m2[3], +m2[2], +m2[1])){ d = +m2[1]; mo = +m2[2]; y = +m2[3]; dateStr = m2[0]; }
+        else {
+          var m3 = /(\d{4})(\d{2})(\d{2})/.exec(name);
+          if(m3 && valid(+m3[1], +m3[2], +m3[3])){ y = +m3[1]; mo = +m3[2]; d = +m3[3]; dateStr = m3[0]; }
+          else return null;
+        }
+      }
+      var hh = 12, mm = 0, ss = 0, hasTime = false;
+      var tm = /\b([01]\d|2[0-3])[:h]([0-5]\d)(?:[:]([0-5]\d))?\b/.exec(name) || /\b([01]\d|2[0-3])[-.]([0-5]\d)\b/.exec(name.replace(dateStr, " "));
+      if(tm){ hh = +tm[1]; mm = +tm[2]; ss = tm[3] ? +tm[3] : 0; hasTime = true; }
+      else {
+        var rest = name.replace(dateStr, " ").replace(/WA\d+/gi, " ");
+        var tm2 = /(?:^|[-_ ])(\d{2})(\d{2})(\d{2})?(?=[-_.\s]|$)/.exec(rest);
+        if(tm2){
+          var th = +tm2[1], tmin = +tm2[2];
+          if(th <= 23 && tmin <= 59 && !(th === 0 && tmin === 0)){ hh = th; mm = tmin; ss = tm2[3] ? +tm2[3] : 0; hasTime = true; }
+        }
+      }
+      var dt = new Date(y, mo - 1, d, hh, mm, ss);
+      return isNaN(dt) ? null : dt.toISOString();
+    }
+    function toLocalInputValue(iso){ var dt = new Date(iso); if(isNaN(dt)) return ""; return dt.getFullYear() + "-" + pad(dt.getMonth() + 1) + "-" + pad(dt.getDate()) + "T" + pad(dt.getHours()) + ":" + pad(dt.getMinutes()); }
+    function fromLocalInputValue(v){ if(!v) return new Date().toISOString(); var dt = new Date(v); return isNaN(dt) ? new Date().toISOString() : dt.toISOString(); }
+
     /* ---------------- parâmetros do negócio ----------------
        Funil: anúncio → WhatsApp → Gabriel liga e fecha → cliente paga na entrega. */
     var PARAMS = [
@@ -559,15 +722,6 @@ function excluirLigacao(b) {
       { type:"Quer menos frascos / kit menor", detect:["so um frasco","um frasco so","quero um","comecar com um","testar com um","kit menor","menos frascos"],
         response:"Mostre a conta do tratamento completo: 1 frasco costuma não cobrir o ciclo que o nervo precisa, e o kit sai mais barato por frasco. Se ele insistir, feche o menor — venda feita com pagamento na entrega vale mais que kit grande perdido — e combine o acompanhamento para a recompra." }
     ];
-
-    var FRUSTRATE_REASONS = {
-      "recusou_entrega": { label:"Cliente recusou na entrega", analysis:"A recusa na porta costuma nascer na ligação: ou o cliente não entendeu que pagaria na entrega (valor e forma de pagamento), ou comprou no impulso sem convicção. Verifique se o fechamento confirmou valor total, forma de pagamento e quem recebe em casa.", action:"Na próxima: repetir o valor total e a forma de pagamento no fechamento e mandar a confirmação no WhatsApp logo depois da ligação, com valor e prazo." },
-      "nao_estava": { label:"Não estava em casa / não atendeu", analysis:"Falha de logística combinada: faltou alinhar dia, horário e um telefone que atende na entrega. O entregador não insiste muitas vezes.", action:"Na próxima: confirmar melhor dia e horário, pedir um segundo telefone e avisar no WhatsApp no dia da entrega." },
-      "desistiu": { label:"Desistiu antes da entrega", analysis:"Desistência entre a ligação e a entrega indica convicção fraca no fechamento — a objeção real (preço, confiança ou 'vou pensar') provavelmente ficou sem resposta e voltou depois.", action:"Na próxima: antes de desligar, pergunte direto 'ficou alguma dúvida que pode te fazer mudar de ideia?' e trate a resposta na hora." },
-      "financeiro": { label:"Problema financeiro na hora de pagar", analysis:"O cliente queria, mas o dinheiro não fechou no dia. Pode ser desalinhamento entre a data da entrega e o dia do pagamento dele (salário/benefício).", action:"Na próxima: perguntar qual o melhor dia para a entrega cair perto do pagamento dele e reforçar o valor exato que ele precisa separar." },
-      "endereco": { label:"Endereço errado / não localizado", analysis:"Erro de coleta de endereço no fechamento: faltou CEP, número, complemento ou ponto de referência confirmado.", action:"Na próxima: repetir o endereço completo de volta para o cliente confirmar e pedir o CEP antes de encerrar." },
-      "outro": { label:"Outro motivo", analysis:"Motivo fora do padrão: registre os detalhes no campo de observações para o padrão aparecer nas próximas análises.", action:"Na próxima: detalhar o motivo nas observações para a ferramenta aprender com o caso." }
-    };
 
     /* ---------------- armazenamento local ---------------- */
     var LS_CALLS = "aa_calls_v2", LS_CFG = "aa_cfg_v2";
@@ -677,8 +831,8 @@ function excluirLigacao(b) {
 
       var analysis = { worked: worked, improve: improve, verdict: "", nextSteps: [] };
       if(outcome === "fechou"){
-        analysis.verdict = "Venda fechada. O que deu certo: " + (worked.length ? worked.slice(0, 2).map(function(w){ return w.split(" — ")[0]; }).join(" e ") : "condução geral da conversa") + ". Repita esse roteiro nas próximas e cuide do pós-fechamento: confirme valor, forma de pagamento e endereço no WhatsApp para o pagamento na entrega não frustrar.";
-        analysis.nextSteps = ["Enviar confirmação no WhatsApp com valor total, forma de pagamento e prazo de entrega.", "Confirmar endereço completo com CEP e quem vai receber.", "Acompanhar a entrega e registrar aqui se o pagamento foi feito ou frustrado."];
+        analysis.verdict = "Venda fechada. O que deu certo: " + (worked.length ? worked.slice(0, 2).map(function(w){ return w.split(" — ")[0]; }).join(" e ") : "condução geral da conversa") + ". Repita esse roteiro nas próximas e confirme valor, endereço e prazo de entrega no WhatsApp.";
+        analysis.nextSteps = ["Enviar confirmação no WhatsApp com valor total e prazo de entrega.", "Confirmar endereço completo com CEP e quem vai receber.", "Manter o cliente informado no WhatsApp até a entrega."];
       } else {
         var weak = PARAMS.filter(function(p){ return scores[p.key] <= 5; }).sort(function(a, b){ return scores[a.key] - scores[b.key]; });
         var why = weak.length ? "Os pontos mais fracos foram " + weak.slice(0, 2).map(function(p){ return p.name.toLowerCase(); }).join(" e ") + "." : "A condução foi razoável, mas o fechamento não foi pedido com força suficiente.";
@@ -687,11 +841,6 @@ function excluirLigacao(b) {
         analysis.nextSteps = ["Retomar no WhatsApp em até 24h citando a dor que o cliente descreveu na ligação.", objections.length && objections[0].quote ? "Responder a objeção principal (" + objections[0].type + ") com o roteiro sugerido nesta análise." : "Perguntar de forma direta qual é a única coisa que impede o fechamento hoje.", "Oferecer o pagamento na entrega como rede de segurança: ele só paga quando o produto chegar."];
       }
       return { scores: scores, overall: overall, objections: objections, analysis: analysis };
-    }
-    function analyzeFrustration(reasonKey, notes){
-      var r = FRUSTRATE_REASONS[reasonKey] || FRUSTRATE_REASONS.outro;
-      var extra = notes ? " Observação registrada: \"" + notes + "\"." : "";
-      return r.analysis + extra + " Ajuste prático: " + r.action;
     }
 
     /* ---------------- navegação ---------------- */
@@ -982,6 +1131,7 @@ function excluirLigacao(b) {
           var cur = $("fTranscript").value;
           if(!cur.trim() || cur === draftAutoText){
             $("fTranscript").value = text; draftAutoText = text;
+            applyDetectionToDraft(text);
             tsShow("done", "✅ Transcrição do áudio pronta — confira o texto no campo abaixo e salve para gerar a análise.");
           } else {
             tsShow("done", "✅ Transcrição do áudio pronta. Como você já editou o campo, o seu texto foi mantido — a análise usa o texto do campo.");
@@ -1000,6 +1150,30 @@ function excluirLigacao(b) {
           }
         });
     }
+    function applyDetectionToDraft(text){
+      if(!text) return;
+      var det = detectNameAndOutcome(text);
+      if(det.name && !$("fClient").value.trim()){
+        $("fClient").value = det.name;
+        var hn = $("fClientDetectHint"); if(hn) hn.hidden = false;
+      }
+      if(det.outcome){
+        $("fOutcome").value = det.outcome;
+        var ho = $("fOutcomeDetectHint"); if(ho) ho.hidden = false;
+      }
+    }
+    function applyDetectionToBatchCard(card, text){
+      if(!card || !text) return;
+      var det = detectNameAndOutcome(text);
+      if(det.name){
+        var ci = card.querySelector(".b-client");
+        if(ci && !ci.value.trim()){ ci.value = det.name; var hn = card.querySelector(".b-client-hint"); if(hn) hn.hidden = false; }
+      }
+      if(det.outcome){
+        var oc = card.querySelector(".b-outcome");
+        if(oc){ oc.value = det.outcome; var ho = card.querySelector(".b-outcome-hint"); if(ho) ho.hidden = false; }
+      }
+    }
     function stampDraftDate(){
       var now = new Date();
       $("fDate").value = fmtDate(now.toISOString());
@@ -1007,7 +1181,7 @@ function excluirLigacao(b) {
     }
     function showDraft(transcriptText){
       stampDraftDate();
-      if(transcriptText){ $("fTranscript").value = transcriptText; draftAutoText = transcriptText; }
+      if(transcriptText){ $("fTranscript").value = transcriptText; draftAutoText = transcriptText; applyDetectionToDraft(transcriptText); }
       $("draftForm").scrollIntoView({ behavior: "smooth", block: "start" });
       toast("Ligação pronta — confira os dados abaixo e salve para gerar a análise.");
     }
@@ -1018,6 +1192,7 @@ function excluirLigacao(b) {
     $("btnUseWhisper").addEventListener("click", function(){
       if(whisperText){
         $("fTranscript").value = whisperText; draftAutoText = whisperText;
+        applyDetectionToDraft(whisperText);
         $("btnUseWhisper").hidden = true;
         tsShow("done", "✅ Transcrição automática aplicada ao campo — confira e salve para gerar a análise.");
         return;
@@ -1049,12 +1224,15 @@ function excluirLigacao(b) {
        também na Planilha/Drive. Marca o item como salvo. */
     function doSaveBatchItem(item, card){
       var transcript = card.querySelector(".b-transcript").value.trim();
+      if(transcript){ var dn = detectClientName(transcript); var ci0 = card.querySelector(".b-client"); if(dn && ci0 && !ci0.value.trim()){ ci0.value = dn; var hn0 = card.querySelector(".b-client-hint"); if(hn0) hn0.hidden = false; } }
       var outcome = card.querySelector(".b-outcome").value;
       var clientName = card.querySelector(".b-client").value.trim() || "Cliente sem nome";
       var phone = card.querySelector(".b-phone").value.trim();
+      var dateEl = card.querySelector(".b-date");
+      var dateISO = dateEl ? fromLocalInputValue(dateEl.value) : (item.dateISO || new Date().toISOString());
       var res = analyzeCall(transcript, outcome);
       var blobForSave = item.isAudio ? item.file : null;
-      var call = { id: uid(), dateISO: new Date().toISOString(), clientName: clientName, clientPhone: phone, durationSec: 0, transcript: transcript, outcome: outcome, scores: res.scores, overall: res.overall, objections: res.objections, analysis: res.analysis, paymentStatus: outcome === "fechou" ? "pendente" : "na", frustrateReason: "", frustrateNotes: "", frustrateAnalysis: "", hasAudio: !!blobForSave, audioUrl: "" };
+      var call = { id: uid(), dateISO: dateISO, clientName: clientName, clientPhone: phone, durationSec: 0, transcript: transcript, outcome: outcome, scores: res.scores, overall: res.overall, objections: res.objections, analysis: res.analysis, paymentStatus: outcome === "fechou" ? "pendente" : "na", frustrateReason: "", frustrateNotes: "", frustrateAnalysis: "", hasAudio: !!blobForSave, audioUrl: "" };
       calls.unshift(call); persist();
       if(blobForSave){ idbPut(call.id, blobForSave); }
       var localOnly = !gasOn();
@@ -1066,7 +1244,7 @@ function excluirLigacao(b) {
       card.classList.add("saved");
       var saveBtn = card.querySelector(".b-save");
       if(saveBtn){ saveBtn.textContent = "✅ Salvo e analisado"; saveBtn.disabled = true; }
-      [".b-client", ".b-phone", ".b-outcome", ".b-transcript"].forEach(function(sel){
+      [".b-client", ".b-phone", ".b-outcome", ".b-transcript", ".b-date"].forEach(function(sel){
         var el = card.querySelector(sel); if(el) el.disabled = true;
       });
       batchStatusShow(item.id, "done", "✅ Ligação salva e analisada.");
@@ -1154,10 +1332,13 @@ function excluirLigacao(b) {
         + '<div class="batch-file-name">' + esc(item.fileName) + ' · ' + (item.isAudio ? "Áudio" : (item.isText ? "Arquivo de texto (.txt)" : "Arquivo")) + '</div>'
         + '<div class="transcribe-status b-status" hidden><span class="b-status-text" role="status"></span><div class="ts-bar b-bar" hidden><i class="b-bar-fill"></i></div></div>'
         + '<div class="grid2">'
-        + '<div><label class="f">Nome do cliente</label><input type="text" class="b-client" placeholder="Ex.: José Queiroz" autocomplete="off" /></div>'
+        + '<div><label class="f">Nome do cliente</label><input type="text" class="b-client" placeholder="Ex.: José Queiroz" autocomplete="off" /><p class="detect-hint b-client-hint" hidden>nome detectado automaticamente — confira se está certo</p></div>'
         + '<div><label class="f">WhatsApp do cliente</label><input type="tel" class="b-phone" placeholder="Ex.: (84) 99999-0000" autocomplete="off" /></div>'
         + '</div>'
-        + '<div><label class="f">Resultado da ligação</label><select class="b-outcome"><option value="fechou">✅ Fechou a venda</option><option value="nao_fechou">❌ Não fechou</option><option value="retorno">🔁 Ficou de retornar / pensar</option></select></div>'
+        + '<div class="grid2">'
+        + '<div><label class="f">Data e hora da ligação</label><input type="datetime-local" class="b-date" value="' + esc(toLocalInputValue(item.dateISO || new Date().toISOString())) + '" />' + (item.dateFromFilename ? '<p class="detect-hint b-date-hint">data detectada do nome do arquivo — confira se está certo</p>' : '') + '</div>'
+        + '<div><label class="f">Resultado da ligação</label><select class="b-outcome"><option value="fechou">✅ Fechou a venda</option><option value="nao_fechou">❌ Não fechou</option><option value="retorno">🔁 Ficou de retornar / pensar</option></select><p class="detect-hint b-outcome-hint" hidden>resultado detectado automaticamente — confira se está certo</p></div>'
+        + '</div>'
         + '<label class="f">Transcrição da conversa</label><textarea class="b-transcript" placeholder="A transcrição deste arquivo entra aqui. Você pode corrigir, completar ou colar outro texto."></textarea>'
         + '<div class="row" style="margin-top:12px"><button type="button" class="btn primary b-save">Salvar e analisar</button><button type="button" class="btn ghost b-remove">Remover</button></div>';
       container.appendChild(card);
@@ -1195,7 +1376,8 @@ function excluirLigacao(b) {
         var type = (f.type || "").toLowerCase();
         var isAudio = type.indexOf("audio/") === 0 || /\.(mp3|wav|m4a|ogg|opus|webm)$/.test(name);
         var isText = !isAudio && (type.indexOf("text/") === 0 || /\.(txt|md|text|log|csv)$/.test(name));
-        var item = { id: uid() + "b", file: f, fileName: f.name || "arquivo", isAudio: isAudio, isText: isText, transcript: "", saved: false };
+        var detectedISO = parseFilenameDate(f.name || "");
+        var item = { id: uid() + "b", file: f, fileName: f.name || "arquivo", isAudio: isAudio, isText: isText, transcript: "", saved: false, dateISO: detectedISO || new Date().toISOString(), dateFromFilename: !!detectedISO };
         batchItems.push(item); newItems.push(item);
         createBatchCard(item);
       });
@@ -1215,6 +1397,7 @@ function excluirLigacao(b) {
             return item.file.text().then(function(txt){
               item.transcript = txt;
               var ta = card.querySelector(".b-transcript"); if(ta) ta.value = txt;
+              applyDetectionToBatchCard(card, txt);
               batchStatusShow(item.id, "done", "✅ Texto do arquivo carregado como transcrição. Confira, preencha os dados e salve.");
             }).catch(function(){
               batchStatusShow(item.id, "error", "Não consegui ler este arquivo de texto. Cole a transcrição direto no campo abaixo.");
@@ -1226,6 +1409,7 @@ function excluirLigacao(b) {
             return transcribeBlobToText(item.file, statusFn).then(function(text){
               item.transcript = text;
               var ta2 = card.querySelector(".b-transcript"); if(ta2 && text) ta2.value = text;
+              if(text) applyDetectionToBatchCard(card, text);
               if(!text){
                 batchStatusShow(item.id, "error", "A transcrição automática não reconheceu fala neste áudio. Digite ou cole a transcrição no campo abaixo — dá para salvar e analisar mesmo assim.");
               } else {
@@ -1263,7 +1447,7 @@ function excluirLigacao(b) {
       this.value = "";
     });
     $("btnSaveAllBatch").addEventListener("click", saveAllBatch);
-    $("btnDiscardDraft").addEventListener("click", function(){ pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado."; toast("Formulário limpo."); });
+    $("btnDiscardDraft").addEventListener("click", function(){ pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; var hn1 = $("fClientDetectHint"); if(hn1) hn1.hidden = true; var ho1 = $("fOutcomeDetectHint"); if(ho1) ho1.hidden = true; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado."; toast("Formulário limpo."); });
 
     $("draftForm").addEventListener("submit", function(ev){
       ev.preventDefault();
@@ -1288,6 +1472,7 @@ function excluirLigacao(b) {
       pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; stampDraftDate();
       $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true;
       $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = "";
+      var hn2 = $("fClientDetectHint"); if(hn2) hn2.hidden = true; var ho2 = $("fOutcomeDetectHint"); if(ho2) ho2.hidden = true;
       $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece.";
       renderAll(); gotoView("ligacoes"); openCall(call.id);
       if(localOnlySave){ showLocalOnlyWarning(); }
@@ -1300,12 +1485,6 @@ function excluirLigacao(b) {
       if(c.outcome === "fechou") return '<span class="pill win">Fechou</span>';
       if(c.outcome === "nao_fechou") return '<span class="pill loss">Não fechou</span>';
       return '<span class="pill pend">Retorno</span>';
-    }
-    function payPill(c){
-      if(c.outcome !== "fechou") return "";
-      if(c.paymentStatus === "pago") return '<span class="pill paid">💰 Pago na entrega</span>';
-      if(c.paymentStatus === "frustrado") return '<span class="pill frust">Pagamento frustrado</span>';
-      return '<span class="pill pend">Aguardando entrega</span>';
     }
     function scoreClass(v){ return v >= 7 ? "hi" : (v <= 4.5 ? "lo" : ""); }
     function filteredCalls(){
@@ -1324,7 +1503,6 @@ function excluirLigacao(b) {
       if(shortCall){
         return shortWarnHtml()
           + '<p style="margin:6px 0 0"><strong>Resultado:</strong> ' + (c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar / pensar")) + '</p>'
-          + (c.outcome === "fechou" ? '<p style="margin:6px 0 0"><strong>Pós-fechamento:</strong> ' + (c.paymentStatus === "pago" ? "Pago na entrega" : (c.paymentStatus === "frustrado" ? "Pagamento frustrado" + (c.frustrateAnalysis ? " — " + esc(c.frustrateAnalysis) : "") : "Aguardando entrega")) + '</p>' : "")
           + '<p class="hint" style="margin-top:8px">Sem análise detalhada: a transcrição está muito curta para gerar notas e textos de avaliação.</p>';
       }
       var scoreRows = PARAMS.map(function(p){
@@ -1338,16 +1516,6 @@ function excluirLigacao(b) {
         return '<div class="obj"><span class="tag">' + esc(o.type) + "</span>" + (o.quote ? '<div class="q">“' + esc(o.quote) + '”</div>' : "") + '<div class="r"><strong>Como responder:</strong> ' + esc(o.response) + "</div></div>";
       }).join("") : '<p class="hint">Nenhuma objeção registrada.</p>';
       var resultadoTxt = c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar / pensar");
-      var posHtml = "";
-      if(c.outcome === "fechou"){
-        var payTxt = c.paymentStatus === "pago" ? "✅ Pago — cliente pagou na entrega" : (c.paymentStatus === "frustrado" ? "❌ Frustrado — pagamento não aconteceu" : "⏳ Aguardando entrega");
-        posHtml = '<p style="margin:4px 0"><strong>Status:</strong> ' + payTxt + '</p>'
-          + (c.frustrateReason && FRUSTRATE_REASONS[c.frustrateReason] ? '<p style="margin:4px 0"><strong>Motivo:</strong> ' + esc(FRUSTRATE_REASONS[c.frustrateReason].label) + '</p>' : "")
-          + (c.frustrateNotes ? '<p style="margin:4px 0"><strong>Detalhes:</strong> ' + esc(c.frustrateNotes) + '</p>' : "")
-          + (c.frustrateAnalysis ? '<p style="margin:4px 0"><strong>Análise da frustração:</strong> ' + esc(c.frustrateAnalysis) + '</p>' : "");
-      } else {
-        posHtml = '<p class="hint" style="margin:4px 0">Pós-fechamento só se aplica a vendas fechadas (pagamento na entrega).</p>';
-      }
       return '<h4>Nota geral: ' + c.overall.toFixed(1).replace(".", ",") + ' · Resultado: ' + esc(resultadoTxt) + '</h4>'
         + '<h4>Notas por parâmetro</h4>' + scoreRows
         + '<h4>Análise geral</h4><p style="margin:4px 0">' + esc((c.analysis && c.analysis.verdict) || "") + '</p>'
@@ -1355,8 +1523,7 @@ function excluirLigacao(b) {
         + '<h4>🔧 O que melhorar</h4>' + improveHtml
         + (nextHtml ? '<h4>➡️ Próximos passos</h4>' + nextHtml : "")
         + '<h4>Objeções e como respondê-las</h4>' + objHtml
-        + '<h4>Resultado</h4><p style="margin:4px 0">' + esc(resultadoTxt) + ' · ' + fmtDate(c.dateISO) + ' · duração ' + fmtDur(c.durationSec) + '</p>'
-        + '<h4>Pós-fechamento</h4>' + posHtml;
+        + '<h4>Resultado</h4><p style="margin:4px 0">' + esc(resultadoTxt) + ' · ' + fmtDate(c.dateISO) + ' · duração ' + fmtDur(c.durationSec) + '</p>';
     }
     function renderList(){
       var list = filteredCalls(), box = $("callList");
@@ -1373,8 +1540,8 @@ function excluirLigacao(b) {
               : '<div class="score-badge ' + scoreClass(c.overall) + '">' + c.overall.toFixed(1).replace(".", ",") + "<small>NOTA</small></div>")
           + '<div class="meta"><div class="name">' + esc(c.clientName) + ((c.hasAudio || c.audioUrl) ? ' <span title="Tem gravação">🎧</span>' : "") + '</div>'
           + '<div class="when">' + fmtDate(c.dateISO) + " · duração " + fmtDur(c.durationSec) + '</div>'
-          + '<div class="pills">' + outcomePill(c) + payPill(c) + "</div></div></div>"
-          + '<div class="analysis-actions"><button type="button" class="btn small" data-analysis-toggle="' + c.id + '">Ver análise</button><button type="button" class="btn small ghost" data-open-btn="' + c.id + '">Abrir detalhes</button></div>'
+          + '<div class="pills">' + outcomePill(c) + "</div></div></div>"
+          + '<div class="analysis-actions"><button type="button" class="btn small" data-analysis-toggle="' + c.id + '">Ver análise</button><button type="button" class="btn small ghost" data-open-btn="' + c.id + '">Abrir detalhes</button><button type="button" class="btn small" data-edit-btn="' + c.id + '">✏️ Editar</button><button type="button" class="btn small danger" data-delete-btn="' + c.id + '">Excluir</button></div>'
           + '<div class="inline-analysis" id="inline-' + c.id + '" hidden>' + buildInlineAnalysisHtml(c) + "</div>"
           + "</div>";
       });
@@ -1397,6 +1564,66 @@ function excluirLigacao(b) {
           btn.textContent = willShow ? "Ocultar análise" : "Ver análise";
         });
       });
+      box.querySelectorAll("[data-edit-btn]").forEach(function(btn){
+        btn.addEventListener("click", function(e){ e.stopPropagation(); openEditCall(btn.getAttribute("data-edit-btn")); });
+      });
+      box.querySelectorAll("[data-delete-btn]").forEach(function(btn){
+        btn.addEventListener("click", function(e){ e.stopPropagation(); openDeleteCall(btn.getAttribute("data-delete-btn")); });
+      });
+    }
+    /* -------- editar / excluir direto da lista --------
+       Editar abre um diálogo (sem rolar a tela) com nome, data, resultado
+       e transcrição. Excluir pede a senha em um diálogo próprio na página
+       e só apaga (aparelho + Planilha Google) se a senha for a correta. */
+    var editingCallId = null, pendingDeleteId = null;
+    function openEditCall(id){
+      var c = calls.find(function(x){ return x.id === id; }); if(!c) return;
+      editingCallId = id;
+      $("eClient").value = isUnnamedCall(c) ? "" : c.clientName;
+      $("eClient").placeholder = "Ex.: José Queiroz";
+      $("eDate").value = toLocalInputValue(c.dateISO);
+      $("eOutcome").value = c.outcome || "retorno";
+      $("eTranscript").value = c.transcript || "";
+      var dlg = $("editDialog"); if(dlg && !dlg.open) dlg.showModal();
+    }
+    function closeEditCall(){ var dlg = $("editDialog"); if(dlg && dlg.open) dlg.close(); editingCallId = null; }
+    function saveEditCall(){
+      var c = calls.find(function(x){ return x.id === editingCallId; }); if(!c){ closeEditCall(); return; }
+      c.clientName = $("eClient").value.trim() || "Cliente sem nome";
+      c.dateISO = fromLocalInputValue($("eDate").value);
+      var newOutcome = $("eOutcome").value;
+      if(newOutcome !== c.outcome){ applyDetectedOutcomeToCall(c, newOutcome); }
+      c.transcript = $("eTranscript").value.trim();
+      var res = analyzeCall(c.transcript, c.outcome);
+      c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
+      calls.sort(function(a, b){ return new Date(b.dateISO) - new Date(a.dateISO); });
+      persist(); var gp = gasSaveCall(c); if(gp && typeof gp.then === "function"){ gp.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); }
+      closeEditCall(); renderAll();
+      toast("Ligação atualizada: " + c.clientName);
+    }
+    function openDeleteCall(id){
+      var c = calls.find(function(x){ return x.id === id; }); if(!c) return;
+      pendingDeleteId = id;
+      $("deleteDlgText").textContent = "Digite a senha para excluir a ligação de " + c.clientName + " (" + fmtDate(c.dateISO) + "). Ela será apagada deste aparelho e da Planilha Google.";
+      $("dPassword").value = "";
+      $("deleteError").hidden = true;
+      var dlg = $("deleteDialog"); if(dlg && !dlg.open) dlg.showModal();
+      setTimeout(function(){ var p = $("dPassword"); if(p) p.focus(); }, 60);
+    }
+    function closeDeleteCall(){ var dlg = $("deleteDialog"); if(dlg && dlg.open) dlg.close(); pendingDeleteId = null; }
+    function confirmDeleteCall(){
+      if($("dPassword").value !== "1801"){
+        $("deleteError").hidden = false;
+        $("deleteError").textContent = "Senha incorreta";
+        toast("Senha incorreta — nada foi excluído.");
+        return;
+      }
+      var id = pendingDeleteId;
+      var c = calls.find(function(x){ return x.id === id; });
+      calls = calls.filter(function(x){ return x.id !== id; });
+      persist(); idbDel(id); gasDeleteCall(id);
+      closeDeleteCall(); renderAll();
+      toast("Ligação excluída" + (c ? ": " + c.clientName : "") + ".");
     }
     function fillFilters(){
       var years = {}; calls.forEach(function(c){ years[new Date(c.dateISO).getFullYear()] = 1; });
@@ -1444,6 +1671,9 @@ function excluirLigacao(b) {
     }
     function saveTranscriptForCall(c, text){
       c.transcript = text;
+      var det = detectNameAndOutcome(text);
+      if(det.name && isUnnamedCall(c)) c.clientName = det.name;
+      if(det.outcome) applyDetectedOutcomeToCall(c, det.outcome);
       var res = analyzeCall(text, c.outcome);
       c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
       persist(); var gp = gasSaveCall(c); if(gp && typeof gp.then === "function"){ gp.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); } renderAll();
@@ -1487,7 +1717,7 @@ function excluirLigacao(b) {
       });
     }
 
-    /* ---------------- detalhe + pós-fechamento ---------------- */
+    /* ---------------- detalhe da ligação ---------------- */
     var currentCallId = null;
     function openCall(id){
       var c = calls.find(function(x){ return x.id === id; }); if(!c) return;
@@ -1513,33 +1743,18 @@ function excluirLigacao(b) {
       var objHtml = (c.objections || []).map(function(o){
         return '<div class="obj"><span class="tag">' + esc(o.type) + "</span>" + (o.quote ? '<div class="q">“' + esc(o.quote) + '”</div>' : "") + '<div class="r"><strong>Como responder:</strong> ' + esc(o.response) + "</div></div>";
       }).join("");
-      var frustOptions = Object.keys(FRUSTRATE_REASONS).map(function(k){ return '<option value="' + k + '"' + (c.frustrateReason === k ? " selected" : "") + ">" + FRUSTRATE_REASONS[k].label + "</option>"; }).join("");
-      var postSale = "";
-      if(c.outcome === "fechou"){
-        postSale = '<div class="card" style="box-shadow:none"><h3>Pós-fechamento — pagamento na entrega</h3>'
-          + '<label class="f" for="dPay">O pagamento aconteceu?</label><select id="dPay">'
-          + '<option value="pendente"' + (c.paymentStatus === "pendente" ? " selected" : "") + ">⏳ Aguardando entrega</option>"
-          + '<option value="pago"' + (c.paymentStatus === "pago" ? " selected" : "") + ">✅ Pago — cliente pagou na entrega</option>"
-          + '<option value="frustrado"' + (c.paymentStatus === "frustrado" ? " selected" : "") + ">❌ Frustrado — pagamento não aconteceu</option></select>"
-          + '<div id="frustBox"' + (c.paymentStatus === "frustrado" ? "" : " hidden") + '>'
-          + '<label class="f" for="dFrustReason">Motivo da frustração</label><select id="dFrustReason"><option value="">Selecione…</option>' + frustOptions + "</select>"
-          + '<label class="f" for="dFrustNotes">Detalhes (o que o cliente/entregador disse)</label><textarea id="dFrustNotes" style="min-height:64px" placeholder="Ex.: cliente disse que o dinheiro só caía na sexta…">' + esc(c.frustrateNotes) + "</textarea>"
-          + (c.frustrateAnalysis ? '<p style="margin-top:10px"><strong>Análise da frustração:</strong> ' + esc(c.frustrateAnalysis) + "</p>" : "")
-          + "</div>"
-          + '<div class="row" style="margin-top:12px"><button type="button" class="btn primary small" id="btnSavePost">Salvar pós-fechamento</button></div></div>';
-      }
       var noTranscript = !(c.transcript && c.transcript.trim());
+      var showDetectBtn = !noTranscript && isUnnamedCall(c);
       $("callDetail").innerHTML =
         '<div class="row" style="justify-content:space-between"><h3 style="margin:0">' + esc(c.clientName) + '</h3><button type="button" class="btn small ghost" id="btnCloseDlg">✕ Fechar</button></div>'
         + '<p class="hint">' + fmtDate(c.dateISO) + " · duração " + fmtDur(c.durationSec) + (c.clientPhone ? " · " + esc(c.clientPhone) : "") + '</p>'
-        + '<div class="pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">' + outcomePill(c) + payPill(c) + notaPill + "</div>"
+        + '<div class="pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">' + outcomePill(c) + notaPill + "</div>"
         + topWarns
         + '<div class="card" style="box-shadow:none"><h3>Notas por parâmetro</h3>' + scoreRows + "</div>"
         + '<div class="card" style="box-shadow:none"><h3>Análise geral</h3>' + analysisBody + "</div>"
         + '<div class="card" style="box-shadow:none"><h3>Objeções da chamada e como responder</h3>' + (objHtml || '<p class="hint">Nenhuma objeção registrada.</p>') + "</div>"
-        + postSale
         + '<div class="card" style="box-shadow:none"><h3>Gravação e transcrição</h3><div id="audioBox"><p class="hint">' + (c.hasAudio ? "Carregando áudio…" : (c.audioUrl ? "Carregando áudio do Google Drive…" : "Sem áudio salvo nesta ligação (a análise foi feita pela transcrição).")) + '</p></div>'
-        + '<div class="row" style="margin:10px 0">' + (noTranscript && (c.hasAudio || c.audioUrl) ? '<button type="button" class="btn primary" id="btnTranscribeNow">🎙️ Transcrever agora</button>' : "") + ((c.hasAudio || c.audioUrl) ? '<button type="button" class="btn small" id="btnDlAudio">⬇️ Baixar gravação</button>' : "") + '<button type="button" class="btn small" id="btnDlPdf">⬇️ Baixar PDF da análise</button><button type="button" class="btn small danger" id="btnDelete">Excluir ligação</button></div>'
+        + '<div class="row" style="margin:10px 0">' + (noTranscript && (c.hasAudio || c.audioUrl) ? '<button type="button" class="btn primary" id="btnTranscribeNow">🎙️ Transcrever agora</button>' : "") + (showDetectBtn ? '<button type="button" class="btn small" id="btnDetectSaved">🔎 Detectar nome e resultado da transcrição</button>' : "") + ((c.hasAudio || c.audioUrl) ? '<button type="button" class="btn small" id="btnDlAudio">⬇️ Baixar gravação</button>' : "") + '<button type="button" class="btn small" id="btnDlPdf">⬇️ Baixar PDF da análise</button><button type="button" class="btn small danger" id="btnDelete">Excluir ligação</button></div>'
         + '<div class="transcribe-status" id="dTranscribeStatus" hidden><span id="dTsText" role="status"></span><div class="ts-bar" id="dTsBar" hidden><i id="dTsBarFill"></i></div></div>'
         + (noTranscript
           ? '<label class="f" for="dTranscript">Transcrição</label><textarea id="dTranscript" placeholder="Toque em “Transcrever agora” ou digite/cole aqui a transcrição da conversa…"></textarea><p class="hint">Esta ligação está <strong>sem transcrição</strong>. Use o botão <strong>Transcrever agora</strong> para gerar o texto a partir do áudio, ou digite/cole a transcrição e salve — a análise é refeita com o texto salvo.</p><div class="row" style="margin-top:10px"><button type="button" class="btn primary small" id="btnSaveTranscript">Salvar transcrição</button></div>'
@@ -1554,6 +1769,19 @@ function excluirLigacao(b) {
       });
       var btnTranscribeNow = $("btnTranscribeNow");
       if(btnTranscribeNow) btnTranscribeNow.addEventListener("click", function(){ transcribeForCall(c); });
+      var btnDetectSaved = $("btnDetectSaved");
+      if(btnDetectSaved) btnDetectSaved.addEventListener("click", function(){
+        var det = detectNameAndOutcome(c.transcript || "");
+        var changed = false;
+        if(det.name && isUnnamedCall(c)){ c.clientName = det.name; changed = true; }
+        if(det.outcome && applyDetectedOutcomeToCall(c, det.outcome)) changed = true;
+        if(!changed){ toast("Não foi possível detectar nome nem resultado com segurança nesta transcrição."); return; }
+        var res2 = analyzeCall(c.transcript, c.outcome);
+        c.scores = res2.scores; c.overall = res2.overall; c.objections = res2.objections; c.analysis = res2.analysis;
+        persist(); var gp2 = gasSaveCall(c); if(gp2 && typeof gp2.then === "function"){ gp2.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); }
+        renderAll(); openCall(c.id);
+        toast("Detecção aplicada: " + c.clientName + (det.outcome ? " · resultado atualizado." : "."));
+      });
       var btnSaveTranscript = $("btnSaveTranscript");
       if(btnSaveTranscript) btnSaveTranscript.addEventListener("click", function(){
         var t = $("dTranscript").value.trim();
@@ -1578,21 +1806,6 @@ function excluirLigacao(b) {
           else { box.innerHTML = '<p class="hint">O áudio desta ligação está no aparelho onde ela foi gravada.</p>'; var d2 = $("btnDlAudio"); if(d2) d2.disabled = true; }
         });
       } else if(c.audioUrl){ showDriveAudio($("audioBox")); }
-      var paySel = $("dPay");
-      if(paySel){
-        paySel.addEventListener("change", function(){ $("frustBox").hidden = paySel.value !== "frustrado"; });
-        $("btnSavePost").addEventListener("click", function(){
-          c.paymentStatus = paySel.value;
-          if(c.paymentStatus === "frustrado"){
-            c.frustrateReason = $("dFrustReason").value;
-            c.frustrateNotes = $("dFrustNotes").value.trim();
-            if(!c.frustrateReason){ toast("Selecione o motivo da frustração para gerar a análise."); return; }
-            c.frustrateAnalysis = analyzeFrustration(c.frustrateReason, c.frustrateNotes);
-          } else { c.frustrateAnalysis = c.frustrateAnalysis || ""; }
-          persist(); gasSaveCall(c); renderAll(); openCall(c.id);
-          toast(c.paymentStatus === "pago" ? "Pagamento confirmado. 🎉" : "Pós-fechamento salvo.");
-        });
-      }
     }
 
     /* ---------------- PDF da análise ---------------- */
@@ -1606,7 +1819,6 @@ function excluirLigacao(b) {
       title("Análise de Atendimento — " + c.clientName);
       body("Data: " + fmtDate(c.dateISO) + "   ·   Duração: " + fmtDur(c.durationSec) + "   ·   Resultado: " + (c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar")) + "   ·   Nota geral: " + c.overall.toFixed(1).replace(".", ","));
       if(isShortTranscript(c.transcript)) body("AVISO: Transcrição muito curta para uma análise detalhada — grave uma ligação real ou cole a transcrição completa. As notas e textos deste PDF foram gerados com texto insuficiente e NÃO são uma avaliação real desta ligação.");
-      if(c.outcome === "fechou") body("Pós-fechamento: " + (c.paymentStatus === "pago" ? "Pago na entrega" : (c.paymentStatus === "frustrado" ? "Frustrado — " + (FRUSTRATE_REASONS[c.frustrateReason] ? FRUSTRATE_REASONS[c.frustrateReason].label : "") : "Aguardando entrega")));
       h("Notas por parâmetro");
       PARAMS.forEach(function(p){ body("• " + p.name + ": " + (c.scores[p.key] || 0).toFixed(1).replace(".", ",") + " / 10"); });
       h("Análise geral"); body(c.analysis.verdict);
@@ -1614,7 +1826,6 @@ function excluirLigacao(b) {
       h("O que melhorar"); (c.analysis.improve || []).forEach(function(w){ body("• " + w); });
       h("Objeções e como responder"); (c.objections || []).forEach(function(o){ body("• " + o.type + (o.quote ? " — “" + o.quote + "”" : "") + "\n  Resposta: " + o.response); });
       h("Próximos passos"); (c.analysis.nextSteps || []).forEach(function(w){ body("• " + w); });
-      if(c.frustrateAnalysis){ h("Análise do pagamento frustrado"); body(c.frustrateAnalysis); }
       h("Transcrição"); body(c.transcript || "(sem transcrição)");
       doc.save("analise-" + c.clientName.replace(/\s+/g, "-").toLowerCase() + ".pdf");
     }
@@ -1622,9 +1833,9 @@ function excluirLigacao(b) {
     /* ---------------- dashboard ---------------- */
     function monthStats(){
       var by = {};
-      calls.forEach(function(c){ var k = monthKey(c.dateISO); by[k] = by[k] || { n: 0, closed: 0, scoreSum: 0, paid: 0, frust: 0 };
-        var s = by[k]; s.n++; s.scoreSum += c.overall; if(c.outcome === "fechou") s.closed++; if(c.paymentStatus === "pago") s.paid++; if(c.paymentStatus === "frustrado") s.frust++; });
-      return Object.keys(by).sort().map(function(k){ var s = by[k]; return { key: k, label: monthLabel(k), n: s.n, closed: s.closed, avg: s.scoreSum / s.n, conv: s.n ? Math.round(s.closed / s.n * 100) : 0, paid: s.paid, frust: s.frust }; });
+      calls.forEach(function(c){ var k = monthKey(c.dateISO); by[k] = by[k] || { n: 0, closed: 0, scoreSum: 0 };
+        var s = by[k]; s.n++; s.scoreSum += c.overall; if(c.outcome === "fechou") s.closed++; });
+      return Object.keys(by).sort().map(function(k){ var s = by[k]; return { key: k, label: monthLabel(k), n: s.n, closed: s.closed, avg: s.scoreSum / s.n, conv: s.n ? Math.round(s.closed / s.n * 100) : 0 }; });
     }
     function barChartSvg(months){
       if(!months.length) return "";
@@ -1644,7 +1855,7 @@ function excluirLigacao(b) {
     function rankList(arr, emptyMsg){
       if(!arr.length) return '<p class="hint">' + emptyMsg + "</p>";
       return arr.map(function(c){
-        return '<div class="call-item" data-open="' + c.id + '"><div class="score-badge ' + scoreClass(c.overall) + '">' + c.overall.toFixed(1).replace(".", ",") + '<small>NOTA</small></div><div class="meta"><div class="name">' + esc(c.clientName) + '</div><div class="when">' + fmtDate(c.dateISO) + '</div><div class="pills">' + outcomePill(c) + payPill(c) + "</div></div></div>";
+        return '<div class="call-item" data-open="' + c.id + '"><div class="score-badge ' + scoreClass(c.overall) + '">' + c.overall.toFixed(1).replace(".", ",") + '<small>NOTA</small></div><div class="meta"><div class="name">' + esc(c.clientName) + '</div><div class="when">' + fmtDate(c.dateISO) + '</div><div class="pills">' + outcomePill(c) + "</div></div></div>";
       }).join("");
     }
     function renderDashboard(){
@@ -1652,31 +1863,24 @@ function excluirLigacao(b) {
       if(!calls.length){ box.innerHTML = '<div class="card"><div class="empty"><div class="big">Sem dados ainda</div>O dashboard compara as ligações assim que a primeira for salva.</div></div>'; return; }
       var n = calls.length, closed = calls.filter(function(c){ return c.outcome === "fechou"; }).length;
       var avg = calls.reduce(function(a, c){ return a + c.overall; }, 0) / n;
-      var paid = calls.filter(function(c){ return c.paymentStatus === "pago"; }).length;
-      var frust = calls.filter(function(c){ return c.paymentStatus === "frustrado"; }).length;
-      var closedTotal = paid + frust + calls.filter(function(c){ return c.outcome === "fechou" && c.paymentStatus === "pendente"; }).length;
       var sorted = calls.slice().sort(function(a, b){ return b.overall - a.overall; });
       var months = monthStats();
       var monthRows = months.slice().reverse().map(function(m){
         var prev = months[months.indexOf(m) - 1];
         var delta = prev ? (m.avg - prev.avg) : null;
         var dTxt = delta === null ? "—" : (delta > 0 ? "▲ +" : (delta < 0 ? "▼ " : "= ")) + (delta ? delta.toFixed(1).replace(".", ",") : "");
-        return "<tr><td data-l='Mês'>" + esc(m.label) + "</td><td data-l='Ligações'>" + m.n + "</td><td data-l='Nota média'>" + m.avg.toFixed(1).replace(".", ",") + "</td><td data-l='Evolução'>" + dTxt + "</td><td data-l='Conversão'>" + m.conv + "%</td><td data-l='Pagos'>" + m.paid + "</td><td data-l='Frustrados'>" + m.frust + "</td></tr>";
+        return "<tr><td data-l='Mês'>" + esc(m.label) + "</td><td data-l='Ligações'>" + m.n + "</td><td data-l='Nota média'>" + m.avg.toFixed(1).replace(".", ",") + "</td><td data-l='Evolução'>" + dTxt + "</td><td data-l='Conversão'>" + m.conv + "%</td></tr>";
       }).join("");
       box.innerHTML =
         '<div class="grid3">'
         + '<div class="card stat"><div class="num">' + n + '</div><div class="lbl">Ligações analisadas</div></div>'
         + '<div class="card stat"><div class="num">' + Math.round(closed / n * 100) + '%</div><div class="lbl">Conversão em vendas (' + closed + " de " + n + ')</div></div>'
         + '<div class="card stat"><div class="num">' + avg.toFixed(1).replace(".", ",") + '</div><div class="lbl">Nota média do atendimento</div></div>'
-        + '</div><div class="grid3">'
-        + '<div class="card stat"><div class="num">' + paid + '</div><div class="lbl">Pagamentos confirmados na entrega</div></div>'
-        + '<div class="card stat"><div class="num">' + frust + '</div><div class="lbl">Pagamentos frustrados</div></div>'
-        + '<div class="card stat"><div class="num">' + (closedTotal ? Math.round(paid / closedTotal * 100) : 0) + '%</div><div class="lbl">Das vendas fechadas, viraram pagamento</div></div>'
         + '</div>'
         + '<div class="grid2"><div class="card"><h3>🏆 Melhores ligações</h3>' + rankList(sorted.slice(0, 3), "—") + '</div>'
         + '<div class="card"><h3>⚠️ Ligações que mais precisam de atenção</h3>' + rankList(sorted.slice(-3).reverse(), "—") + "</div></div>"
         + '<div class="card"><h3>Comparativo de meses</h3>' + barChartSvg(months)
-        + '<table class="stack-table" style="margin-top:10px"><thead><tr><th>Mês</th><th>Ligações</th><th>Nota média</th><th>Evolução</th><th>Conversão</th><th>Pagos</th><th>Frustrados</th></tr></thead><tbody>' + monthRows + "</tbody></table></div>";
+        + '<table class="stack-table" style="margin-top:10px"><thead><tr><th>Mês</th><th>Ligações</th><th>Nota média</th><th>Evolução</th><th>Conversão</th></tr></thead><tbody>' + monthRows + "</tbody></table></div>";
       box.querySelectorAll("[data-open]").forEach(function(el){ el.addEventListener("click", function(){ openCall(el.getAttribute("data-open")); }); });
     }
 
@@ -1692,16 +1896,12 @@ function excluirLigacao(b) {
       var bestParams = {};
       best.forEach(function(c){ PARAMS.forEach(function(p){ if((c.scores[p.key] || 0) >= 7) bestParams[p.name] = (bestParams[p.name] || 0) + 1; }); });
       var bestList = Object.keys(bestParams).sort(function(a, b){ return bestParams[b] - bestParams[a]; }).slice(0, 4);
-      var frustCount = {};
-      calls.forEach(function(c){ if(c.paymentStatus === "frustrado" && c.frustrateReason) frustCount[c.frustrateReason] = (frustCount[c.frustrateReason] || 0) + 1; });
-      var frustSorted = Object.keys(frustCount).sort(function(a, b){ return frustCount[b] - frustCount[a]; });
       box.innerHTML =
         '<div class="card"><h3>📉 Parâmetros mais fracos (média de todas as ligações)</h3>'
         + paramAvg.slice(0, 3).map(function(x){ return '<div class="score-row"><span class="pname">' + x.p.name + '</span><span class="bar"><i class="' + (x.avg >= 7 ? "" : (x.avg >= 5 ? "mid" : "low")) + '" style="width:' + Math.max(4, x.avg * 10) + '%"></i></span><span class="pval">' + x.avg.toFixed(1).replace(".", ",") + "</span></div>"; }).join("")
         + '<p class="hint">Treino da semana: focar em <strong>' + paramAvg[0].p.name + "</strong> — " + paramAvg[0].p.desc + "</p></div>"
         + '<div class="card"><h3>🗣️ Objeções mais frequentes</h3>' + (objSorted.length ? "<ul class='tight'>" + objSorted.map(function(k){ return "<li><strong>" + esc(k) + "</strong> — apareceu em " + objCount[k] + " ligação(ões). Roteiro de resposta na análise de cada ligação.</li>"; }).join("") + "</ul>" : '<p class="hint">Nenhuma objeção registrada ainda.</p>') + "</div>"
-        + '<div class="card"><h3>🏆 O que as melhores ligações têm em comum</h3>' + (bestList.length ? "<ul class='tight'>" + bestList.map(function(k){ return "<li>" + esc(k) + " forte em " + bestParams[k] + " das " + best.length + " melhores ligações.</li>"; }).join("") + "</ul>" : '<p class="hint">Ainda não há ligações com nota alta o bastante para extrair o padrão.</p>') + "</div>"
-        + '<div class="card"><h3>💸 Por que os pagamentos frustram</h3>' + (frustSorted.length ? "<ul class='tight'>" + frustSorted.map(function(k){ return "<li><strong>" + FRUSTRATE_REASONS[k].label + "</strong> — " + frustCount[k] + " caso(s). " + FRUSTRATE_REASONS[k].action + "</li>"; }).join("") + "</ul>" : '<p class="hint">Nenhum pagamento frustrado registrado. Quando houver, o padrão aparece aqui.</p>') + "</div>";
+        + '<div class="card"><h3>🏆 O que as melhores ligações têm em comum</h3>' + (bestList.length ? "<ul class='tight'>" + bestList.map(function(k){ return "<li>" + esc(k) + " forte em " + bestParams[k] + " das " + best.length + " melhores ligações.</li>"; }).join("") + "</ul>" : '<p class="hint">Ainda não há ligações com nota alta o bastante para extrair o padrão.</p>') + "</div>";
     }
 
     /* ---------------- configurações / backup ---------------- */
@@ -1757,6 +1957,15 @@ function excluirLigacao(b) {
       });
       this.value = "";
     });
+
+    /* -------- botões dos diálogos Editar / Excluir da lista -------- */
+    $("btnCloseEdit").addEventListener("click", closeEditCall);
+    $("btnCancelEdit").addEventListener("click", closeEditCall);
+    $("btnSaveEdit").addEventListener("click", saveEditCall);
+    $("btnCancelDelete").addEventListener("click", closeDeleteCall);
+    $("btnConfirmDelete").addEventListener("click", confirmDeleteCall);
+    $("dPassword").addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); confirmDeleteCall(); } });
+    $("dPassword").addEventListener("input", function(){ $("deleteError").hidden = true; });
 
     /* ---------------- boot ---------------- */
     function renderAll(){ fillFilters(); renderList(); renderDashboard(); renderLearn(); renderConfig(); refreshSyncBadge(); }
