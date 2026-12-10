@@ -424,6 +424,18 @@ function excluirLigacao(b) {
           </div>
 
           <div class="card">
+            <h3>Qualidade da transcrição</h3>
+            <p class="hint" style="margin-top:0">Escolha o modelo que transcreve o áudio das ligações aqui no aparelho. Os modelos maiores entendem o português bem melhor, mas baixam mais dados na primeira vez — depois ficam guardados no aparelho e não baixam de novo. A escolha fica salva neste aparelho e vale tanto para a transcrição ao parar de gravar quanto para o botão “Transcrever agora” das ligações já salvas.</p>
+            <label class="f" for="cfgQuality">Modelo de transcrição</label>
+            <select id="cfgQuality">
+              <option value="rapida">Rápida — menos precisa (whisper-tiny)</option>
+              <option value="equilibrada">Equilibrada (whisper-base)</option>
+              <option value="precisa">Mais precisa — recomendada (whisper-small)</option>
+            </select>
+            <p class="hint" id="qualityStatus"></p>
+          </div>
+
+          <div class="card">
             <h3>Backup dos dados (exportar / importar)</h3>
             <p class="hint">Exporte um arquivo JSON com todas as ligações, análises e pós-fechamentos. Serve como backup e para transferir os dados para outro aparelho. As gravações de áudio ficam no aparelho onde foram gravadas e, com o Google conectado, também na pasta do Drive (o link fica guardado na planilha e na tela de detalhes de cada ligação).</p>
             <div class="row">
@@ -841,9 +853,31 @@ function excluirLigacao(b) {
       });
       return tfLoadPromise;
     }
-    var whisperPipePromise = null;
+    /* -------- qualidade da transcrição (modelo do Whisper) --------
+       Escolha salva neste aparelho (localStorage), na aba Configurações.
+       "Mais precisa" (whisper-small) é o padrão: entende o português bem
+       melhor que o whisper-tiny, que errava palavras simples. Trocar a
+       qualidade descarta o pipeline já carregado, para a próxima
+       transcrição baixar e usar o modelo novo. Vale para os dois usos:
+       transcrever ao parar de gravar e o botão "Transcrever agora". */
+    var WHISPER_MODELS = {
+      rapida:      { id: "Xenova/whisper-tiny",  label: "Rápida" },
+      equilibrada: { id: "Xenova/whisper-base",  label: "Equilibrada" },
+      precisa:     { id: "Xenova/whisper-small", label: "Mais precisa" }
+    };
+    var LS_QUALITY = "aa_whisper_quality_v1";
+    function getWhisperQuality(){
+      var q = "precisa";
+      try { var saved = localStorage.getItem(LS_QUALITY); if(saved && WHISPER_MODELS[saved]) q = saved; } catch(e){}
+      return q;
+    }
+    var whisperPipePromise = null, whisperPipeModel = null;
     function loadWhisper(){
-      if(whisperPipePromise) return whisperPipePromise;
+      var modelId = WHISPER_MODELS[getWhisperQuality()].id;
+      if(whisperPipePromise && whisperPipeModel === modelId) return whisperPipePromise;
+      /* A qualidade mudou nas Configurações: descarta o pipeline do
+         modelo antigo para carregar o modelo escolhido. */
+      whisperPipePromise = null; whisperPipeModel = modelId;
       whisperPipePromise = ensureTransformers().then(function(T){
         try {
           T.env.allowLocalModels = false; T.env.useBrowserCache = true;
@@ -853,18 +887,20 @@ function excluirLigacao(b) {
           if(tfLoadedFrom && T.env.backends && T.env.backends.onnx && T.env.backends.onnx.wasm)
             T.env.backends.onnx.wasm.wasmPaths = tfLoadedFrom.wasm;
         } catch(e){}
-        return T.pipeline("automatic-speech-recognition", "Xenova/whisper-tiny", {
+        return T.pipeline("automatic-speech-recognition", modelId, {
           progress_callback: function(p){
             if(!whisperBusy) return;
             var sink = tsSink || tsShow;
             if(p && p.status === "progress" && typeof p.progress === "number")
-              sink("busy", "Baixando o modelo de transcrição (só na primeira vez)… " + Math.round(p.progress) + "%", p.progress);
+              sink("busy", "Baixando o modelo de transcrição… " + Math.round(p.progress) + "%. O modelo maior demora mais para baixar só nesta primeira vez — depois fica guardado no aparelho e não baixa de novo.", p.progress);
+            else if(p && (p.status === "initiate" || p.status === "download"))
+              sink("busy", "Baixando o modelo de transcrição (só na primeira vez)… O modelo maior demora mais para baixar só agora — depois fica guardado no aparelho.");
             else if(p && p.status === "ready")
               sink("busy", "Modelo pronto — transcrevendo o áudio…");
           }
         });
       });
-      whisperPipePromise.catch(function(){ whisperPipePromise = null; });
+      whisperPipePromise.catch(function(){ whisperPipePromise = null; whisperPipeModel = null; });
       return whisperPipePromise;
     }
     /* Decodifica o áudio gravado e converte para 16 kHz mono (formato do Whisper) */
@@ -1324,7 +1360,19 @@ function excluirLigacao(b) {
         ? "Google conectado neste aparelho: cada ligação nova vira uma linha na planilha e o áudio sobe para a pasta do Drive. A sincronização roda ao abrir o site." + (c.sheetId ? ' <a href="https://docs.google.com/spreadsheets/d/' + esc(c.sheetId) + '" target="_blank" rel="noopener">Abrir a planilha</a>' : "")
         : "Modo local: os dados ficam só neste navegador. Preencha a URL do Web App e os IDs acima para compartilhar com o Gabriel.";
       $("paramList").innerHTML = PARAMS.map(function(p){ return '<div class="score-row" style="grid-template-columns:1fr"><span class="pname">' + p.name + '</span><span class="hint">' + p.desc + "</span></div>"; }).join("");
+      var qSel = $("cfgQuality");
+      if(qSel) qSel.value = getWhisperQuality();
+      var qs = $("qualityStatus");
+      if(qs) qs.textContent = "Modelo em uso neste aparelho: " + WHISPER_MODELS[getWhisperQuality()].label + " (" + WHISPER_MODELS[getWhisperQuality()].id.replace("Xenova/", "") + ").";
     }
+    $("cfgQuality").addEventListener("change", function(){
+      var q = WHISPER_MODELS[this.value] ? this.value : "precisa";
+      try { localStorage.setItem(LS_QUALITY, q); } catch(e){}
+      /* Descarta o pipeline carregado: a próxima transcrição usa o modelo novo. */
+      whisperPipePromise = null; whisperPipeModel = null;
+      renderConfig();
+      toast("Qualidade da transcrição: " + WHISPER_MODELS[q].label + " — vale a partir da próxima transcrição.");
+    });
     $("btnSaveCfg").addEventListener("click", function(){
       var gasUrl = $("cfgGasUrl").value.trim(), driveFolderId = $("cfgDriveId").value.trim(), sheetId = $("cfgSheetId").value.trim();
       if(!gasUrl){ toast("Cole a URL do Web App do Apps Script (termina em /exec)."); return; }
