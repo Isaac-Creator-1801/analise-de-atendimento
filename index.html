@@ -148,6 +148,18 @@
       .call-item .meta .name{ font-weight:700; font-size:1rem; }
       .call-item .meta .when{ color:var(--muted); font-size:.85rem; }
       .call-item .pills{ display:flex; gap:6px; flex-wrap:wrap; margin-top:5px; }
+      .call-entry{ border-bottom:1px solid var(--line); padding-bottom:10px; }
+      .call-entry:last-child{ border-bottom:none; }
+      .call-entry .call-item{ border-bottom:none; padding-bottom:6px; }
+      .analysis-actions{ margin:2px 0 4px 70px; display:flex; gap:8px; flex-wrap:wrap; }
+      @media (max-width:560px){ .analysis-actions{ margin-left:0; } .inline-analysis{ margin-left:0 !important; } }
+      .inline-analysis{ margin:8px 0 14px 70px; background:var(--surface2); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+      .inline-analysis h4{ margin:14px 0 6px; font-size:.95rem; font-family:"Archivo",sans-serif; }
+      .inline-analysis h4:first-child{ margin-top:0; }
+      .batch-progress{ font-weight:700; margin:12px 0 4px; }
+      .batch-card{ border:2px solid var(--accent-soft); }
+      .batch-card h4{ margin:0 0 4px; word-break:break-word; }
+      .batch-file-name{ font-size:.88rem; color:var(--muted); word-break:break-all; }
 
       /* ---------- analysis ---------- */
       .score-row{ display:grid; grid-template-columns:170px 1fr 44px; gap:10px; align-items:center; padding:7px 0; border-bottom:1px solid var(--line); }
@@ -221,8 +233,10 @@
 
           <div class="card">
             <h3>Ou envie uma gravação que já existe</h3>
-            <p class="hint">Se a ligação foi gravada por outro aplicativo, envie o arquivo de áudio aqui: o site tenta transcrever o áudio automaticamente. Se não conseguir, cole a transcrição (ou um resumo fiel da conversa) no campo de transcrição do formulário.</p>
-            <input type="file" id="fileAudio" accept="audio/*,.mp3,.wav,.m4a,.ogg,.opus,.webm" />
+            <p class="hint">Se a ligação foi gravada por outro aplicativo, envie um ou vários arquivos de uma vez aqui (áudios e/ou arquivos .txt com a transcrição): cada arquivo vira uma ligação separada, com seu próprio cartão abaixo para você preencher e salvar um por um, sem misturar. Os áudios são transcritos um por vez; os .txt já entram como transcrição.</p>
+            <input type="file" id="fileAudio" accept="audio/*,.mp3,.wav,.m4a,.ogg,.opus,.webm,.txt,text/plain" multiple />
+            <div class="batch-progress" id="batchProgress" role="status" aria-live="polite" hidden></div>
+            <div id="batchContainer"></div>
           </div>
 
           <form class="card" id="draftForm">
@@ -1006,39 +1020,168 @@ function excluirLigacao(b) {
          e transcreve o áudio que está aguardando. */
       if(pendingBlob) transcribeAudio(pendingBlob);
     });
-    $("fileAudio").addEventListener("change", function(){
-      var f = this.files && this.files[0]; if(!f) return;
-      var input = this;
-      var name = (f.name || "").toLowerCase();
-      var type = (f.type || "").toLowerCase();
-      var isAudio = type.indexOf("audio/") === 0 || /\.(mp3|wav|m4a|ogg|opus|webm)$/.test(name);
-      var isText = type.indexOf("text/") === 0 || /\.(txt|md|text|log|csv)$/.test(name);
-      /* Arquivo de texto (.txt e afins): não é áudio — o conteúdo entra
-         direto no campo de transcrição, sem tentar decodificar. */
-      if(isText && !isAudio){
-        pendingBlob = null; pendingDuration = 0; finalTranscript = ""; whisperText = ""; $("btnUseWhisper").hidden = true;
-        showDraft($("fTranscript").value);
-        f.text().then(function(txt){
-          $("fTranscript").value = txt; draftAutoText = txt;
-          tsShow("done", "✅ O texto do arquivo foi carregado como transcrição da conversa. Confira no campo abaixo, preencha os dados da ligação e salve para gerar a análise.");
-          toast("Transcrição carregada do arquivo: " + f.name);
-        }).catch(function(){
-          tsShow("error", "Não consegui ler o conteúdo deste arquivo de texto. Cole o texto da transcrição direto no campo Transcrição da conversa.");
+    /* ---------------- envio de vários arquivos ----------------
+       Cada arquivo selecionado vira um cartão próprio em #batchContainer,
+       com nome do arquivo, transcrição, nome do cliente, WhatsApp, resultado
+       e botão Salvar e analisar individual. Os áudios são transcritos um por
+       vez, em fila, mostrando "Transcrevendo arquivo X de Y...". Os .txt
+       entram direto como transcrição. */
+    var batchItems = [];
+    function batchStatusShow(itemId, kind, msg, pct){
+      var card = document.querySelector('[data-batch-id="' + itemId + '"]');
+      if(!card) return;
+      var box = card.querySelector(".b-status");
+      if(!box) return;
+      box.hidden = false;
+      box.className = "transcribe-status b-status" + (kind ? " " + kind : "");
+      var txtEl = card.querySelector(".b-status-text");
+      if(txtEl) txtEl.textContent = msg;
+      var bar = card.querySelector(".b-bar");
+      var fill = card.querySelector(".b-bar-fill");
+      if(!bar || !fill) return;
+      if(typeof pct === "number"){ bar.hidden = false; bar.classList.remove("indet"); fill.style.width = Math.max(2, Math.min(100, pct)) + "%"; }
+      else if(kind === "busy"){ bar.hidden = false; bar.classList.add("indet"); }
+      else { bar.hidden = true; bar.classList.remove("indet"); }
+    }
+    function transcribeBlobToText(blob, statusFn){
+      whisperBusy = true; tsSink = statusFn;
+      statusFn("busy", "Preparando a transcrição do áudio…");
+      return loadWhisper().then(function(pipe){
+        statusFn("busy", "Transcrevendo o áudio…");
+        return blobToFloat32(blob).then(function(audio){
+          return pipe(audio, { language: "portuguese", task: "transcribe", chunk_length_s: 30, stride_length_s: 5 });
         });
-        input.value = "";
-        return;
-      }
-      /* Nem áudio nem texto: explica claramente o que enviar. */
-      if(!isAudio){
-        showDraft($("fTranscript").value);
-        tsShow("error", "Esse arquivo não é um áudio. Envie um arquivo de áudio (MP3, WAV, M4A, OGG ou WebM) ou, se você tem a transcrição escrita, envie um arquivo .txt ou cole o texto no campo Transcrição da conversa.");
-        input.value = "";
-        return;
-      }
-      pendingBlob = f; pendingDuration = 0; finalTranscript = "";
-      showDraft($("fTranscript").value);
-      transcribeAudio(f);
-      toast("Áudio carregado: " + f.name + " — transcrevendo…");
+      }).then(function(out){
+        whisperBusy = false; tsSink = null;
+        return ((out && out.text) || "").trim();
+      }).catch(function(err){
+        whisperBusy = false; tsSink = null;
+        throw err;
+      });
+    }
+    function createBatchCard(item){
+      var container = $("batchContainer");
+      var card = document.createElement("div");
+      card.className = "card batch-card";
+      card.setAttribute("data-batch-id", item.id);
+      card.style.marginTop = "14px";
+      card.innerHTML =
+        '<h4>📁 ' + esc(item.fileName) + '</h4>'
+        + '<div class="batch-file-name">' + esc(item.fileName) + ' · ' + (item.isAudio ? "Áudio" : (item.isText ? "Arquivo de texto (.txt)" : "Arquivo")) + '</div>'
+        + '<div class="transcribe-status b-status" hidden><span class="b-status-text" role="status"></span><div class="ts-bar b-bar" hidden><i class="b-bar-fill"></i></div></div>'
+        + '<div class="grid2">'
+        + '<div><label class="f">Nome do cliente</label><input type="text" class="b-client" placeholder="Ex.: José Queiroz" autocomplete="off" /></div>'
+        + '<div><label class="f">WhatsApp do cliente</label><input type="tel" class="b-phone" placeholder="Ex.: (84) 99999-0000" autocomplete="off" /></div>'
+        + '</div>'
+        + '<div><label class="f">Resultado da ligação</label><select class="b-outcome"><option value="fechou">✅ Fechou a venda</option><option value="nao_fechou">❌ Não fechou</option><option value="retorno">🔁 Ficou de retornar / pensar</option></select></div>'
+        + '<label class="f">Transcrição da conversa</label><textarea class="b-transcript" placeholder="A transcrição deste arquivo entra aqui. Você pode corrigir, completar ou colar outro texto."></textarea>'
+        + '<div class="row" style="margin-top:12px"><button type="button" class="btn primary b-save">Salvar e analisar</button><button type="button" class="btn ghost b-remove">Remover</button></div>';
+      container.appendChild(card);
+      card.querySelector(".b-remove").addEventListener("click", function(){
+        batchItems = batchItems.filter(function(x){ return x.id !== item.id; });
+        card.remove();
+        if(!batchItems.length){ var bp = $("batchProgress"); if(bp){ bp.hidden = true; bp.textContent = ""; } }
+        toast("Cartão removido: " + item.fileName);
+      });
+      card.querySelector(".b-save").addEventListener("click", function(){
+        var transcript = card.querySelector(".b-transcript").value.trim();
+        var outcome = card.querySelector(".b-outcome").value;
+        var clientName = card.querySelector(".b-client").value.trim() || "Cliente sem nome";
+        var phone = card.querySelector(".b-phone").value.trim();
+        var res = analyzeCall(transcript, outcome);
+        var blobForSave = item.isAudio ? item.file : null;
+        var call = { id: uid(), dateISO: new Date().toISOString(), clientName: clientName, clientPhone: phone, durationSec: 0, transcript: transcript, outcome: outcome, scores: res.scores, overall: res.overall, objections: res.objections, analysis: res.analysis, paymentStatus: outcome === "fechou" ? "pendente" : "na", frustrateReason: "", frustrateNotes: "", frustrateAnalysis: "", hasAudio: !!blobForSave, audioUrl: "" };
+        calls.unshift(call); persist();
+        if(blobForSave){ idbPut(call.id, blobForSave); }
+        var localOnly = !gasOn();
+        var gp = gasSaveCall(call, blobForSave);
+        batchItems = batchItems.filter(function(x){ return x.id !== item.id; });
+        card.remove();
+        renderAll();
+        if(localOnly){ showLocalOnlyWarning(); }
+        else if(gp && typeof gp.then === "function"){ gp.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); }
+        toast("Ligação salva e analisada: " + clientName);
+        if(!batchItems.length){
+          var bp2 = $("batchProgress"); if(bp2){ bp2.hidden = true; bp2.textContent = ""; }
+          gotoView("ligacoes"); openCall(call.id);
+        }
+      });
+      return card;
+    }
+    function processBatchFiles(files){
+      if(!files || !files.length) return;
+      var total = files.length;
+      var newItems = [];
+      files.forEach(function(f){
+        var name = (f.name || "").toLowerCase();
+        var type = (f.type || "").toLowerCase();
+        var isAudio = type.indexOf("audio/") === 0 || /\.(mp3|wav|m4a|ogg|opus|webm)$/.test(name);
+        var isText = !isAudio && (type.indexOf("text/") === 0 || /\.(txt|md|text|log|csv)$/.test(name));
+        var item = { id: uid() + "b", file: f, fileName: f.name || "arquivo", isAudio: isAudio, isText: isText, transcript: "" };
+        batchItems.push(item); newItems.push(item);
+        createBatchCard(item);
+      });
+      var bp = $("batchProgress");
+      if(bp){ bp.hidden = false; bp.textContent = total > 1 ? ("Recebidos " + total + " arquivos — cada um virou um cartão abaixo. Processando um por vez…") : "Arquivo recebido — veja o cartão abaixo."; }
+      // Processa em fila, um por vez
+      var chain = Promise.resolve();
+      newItems.forEach(function(item, idx){
+        chain = chain.then(function(){
+          var card = document.querySelector('[data-batch-id="' + item.id + '"]');
+          if(!card) return;
+          var statusFn = function(kind, msg, pct){ batchStatusShow(item.id, kind, msg, pct); };
+          if(item.isText){
+            if(bp) bp.textContent = "Lendo arquivo " + (idx + 1) + " de " + total + ": " + item.fileName + "…";
+            batchStatusShow(item.id, "busy", "Lendo o texto do arquivo…");
+            return item.file.text().then(function(txt){
+              item.transcript = txt;
+              var ta = card.querySelector(".b-transcript"); if(ta) ta.value = txt;
+              batchStatusShow(item.id, "done", "✅ Texto do arquivo carregado como transcrição. Confira, preencha os dados e salve.");
+            }).catch(function(){
+              batchStatusShow(item.id, "error", "Não consegui ler este arquivo de texto. Cole a transcrição direto no campo abaixo.");
+            });
+          }
+          if(item.isAudio){
+            if(bp) bp.textContent = "Transcrevendo arquivo " + (idx + 1) + " de " + total + ": " + item.fileName + "…";
+            batchStatusShow(item.id, "busy", "Transcrevendo arquivo " + (idx + 1) + " de " + total + "…");
+            return transcribeBlobToText(item.file, statusFn).then(function(text){
+              item.transcript = text;
+              var ta2 = card.querySelector(".b-transcript"); if(ta2 && text) ta2.value = text;
+              if(!text){
+                batchStatusShow(item.id, "error", "A transcrição automática não reconheceu fala neste áudio. Digite ou cole a transcrição no campo abaixo — dá para salvar e analisar mesmo assim.");
+              } else {
+                batchStatusShow(item.id, "done", "✅ Transcrição pronta — confira o texto, preencha os dados e salve para gerar a análise.");
+              }
+            }).catch(function(err){
+              if(err && err.libFailed){
+                batchStatusShow(item.id, "error", LIB_FAIL_MSG);
+              } else if(err && err.decodeFailed){
+                batchStatusShow(item.id, "error", err.message);
+              } else {
+                batchStatusShow(item.id, "error", "A transcrição automática falhou neste arquivo (" + (err && err.message ? err.message : "erro desconhecido") + "). Digite ou cole a transcrição no campo abaixo.");
+              }
+            });
+          }
+          // Nem áudio nem texto
+          batchStatusShow(item.id, "error", "Esse arquivo não é um áudio nem um .txt. Envie MP3, WAV, M4A, OGG, WebM ou um arquivo .txt com a transcrição. Você ainda pode colar a transcrição manualmente no campo abaixo e salvar.");
+          return;
+        });
+      });
+      chain.then(function(){
+        if(bp && batchItems.length){
+          bp.textContent = total > 1 ? ("Pronto — " + total + " arquivos processados. Confira cada cartão abaixo e salve um por um.") : "Pronto — confira o cartão abaixo e salve.";
+        }
+      });
+      // Rola até o primeiro cartão novo
+      var firstCard = document.querySelector('[data-batch-id="' + newItems[0].id + '"]');
+      if(firstCard) firstCard.scrollIntoView({ behavior: "smooth", block: "start" });
+      toast(total > 1 ? (total + " arquivos carregados — transcrevendo um por vez…") : "Arquivo carregado: " + newItems[0].fileName);
+    }
+    $("fileAudio").addEventListener("change", function(){
+      var files = this.files ? Array.prototype.slice.call(this.files) : [];
+      if(!files.length) return;
+      processBatchFiles(files);
+      this.value = "";
     });
     $("btnDiscardDraft").addEventListener("click", function(){ pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado."; toast("Formulário limpo."); });
 
@@ -1096,6 +1239,45 @@ function excluirLigacao(b) {
         return true;
       });
     }
+    function buildInlineAnalysisHtml(c){
+      var shortCall = isShortTranscript(c.transcript);
+      if(shortCall){
+        return shortWarnHtml()
+          + '<p style="margin:6px 0 0"><strong>Resultado:</strong> ' + (c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar / pensar")) + '</p>'
+          + (c.outcome === "fechou" ? '<p style="margin:6px 0 0"><strong>Pós-fechamento:</strong> ' + (c.paymentStatus === "pago" ? "Pago na entrega" : (c.paymentStatus === "frustrado" ? "Pagamento frustrado" + (c.frustrateAnalysis ? " — " + esc(c.frustrateAnalysis) : "") : "Aguardando entrega")) + '</p>' : "")
+          + '<p class="hint" style="margin-top:8px">Sem análise detalhada: a transcrição está muito curta para gerar notas e textos de avaliação.</p>';
+      }
+      var scoreRows = PARAMS.map(function(p){
+        var v = (c.scores && c.scores[p.key]) || 0, cls = v >= 7 ? "" : (v >= 5 ? "mid" : "low"), w = Math.max(4, v * 10);
+        return '<div class="score-row"><span class="pname">' + esc(p.name) + '</span><span class="bar"><i class="' + cls + '" style="width:' + w + '%"></i></span><span class="pval">' + v.toFixed(1).replace(".", ",") + "</span></div>";
+      }).join("");
+      var workedHtml = (c.analysis && c.analysis.worked && c.analysis.worked.length) ? "<ul class='tight'>" + c.analysis.worked.map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : '<p class="hint">—</p>';
+      var improveHtml = (c.analysis && c.analysis.improve && c.analysis.improve.length) ? "<ul class='tight'>" + c.analysis.improve.map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : '<p class="hint">—</p>';
+      var nextHtml = (c.analysis && c.analysis.nextSteps && c.analysis.nextSteps.length) ? "<ul class='tight'>" + c.analysis.nextSteps.map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : "";
+      var objHtml = (c.objections || []).length ? (c.objections || []).map(function(o){
+        return '<div class="obj"><span class="tag">' + esc(o.type) + "</span>" + (o.quote ? '<div class="q">“' + esc(o.quote) + '”</div>' : "") + '<div class="r"><strong>Como responder:</strong> ' + esc(o.response) + "</div></div>";
+      }).join("") : '<p class="hint">Nenhuma objeção registrada.</p>';
+      var resultadoTxt = c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar / pensar");
+      var posHtml = "";
+      if(c.outcome === "fechou"){
+        var payTxt = c.paymentStatus === "pago" ? "✅ Pago — cliente pagou na entrega" : (c.paymentStatus === "frustrado" ? "❌ Frustrado — pagamento não aconteceu" : "⏳ Aguardando entrega");
+        posHtml = '<p style="margin:4px 0"><strong>Status:</strong> ' + payTxt + '</p>'
+          + (c.frustrateReason && FRUSTRATE_REASONS[c.frustrateReason] ? '<p style="margin:4px 0"><strong>Motivo:</strong> ' + esc(FRUSTRATE_REASONS[c.frustrateReason].label) + '</p>' : "")
+          + (c.frustrateNotes ? '<p style="margin:4px 0"><strong>Detalhes:</strong> ' + esc(c.frustrateNotes) + '</p>' : "")
+          + (c.frustrateAnalysis ? '<p style="margin:4px 0"><strong>Análise da frustração:</strong> ' + esc(c.frustrateAnalysis) + '</p>' : "");
+      } else {
+        posHtml = '<p class="hint" style="margin:4px 0">Pós-fechamento só se aplica a vendas fechadas (pagamento na entrega).</p>';
+      }
+      return '<h4>Nota geral: ' + c.overall.toFixed(1).replace(".", ",") + ' · Resultado: ' + esc(resultadoTxt) + '</h4>'
+        + '<h4>Notas por parâmetro</h4>' + scoreRows
+        + '<h4>Análise geral</h4><p style="margin:4px 0">' + esc((c.analysis && c.analysis.verdict) || "") + '</p>'
+        + '<h4>✅ O que funcionou bem</h4>' + workedHtml
+        + '<h4>🔧 O que melhorar</h4>' + improveHtml
+        + (nextHtml ? '<h4>➡️ Próximos passos</h4>' + nextHtml : "")
+        + '<h4>Objeções e como respondê-las</h4>' + objHtml
+        + '<h4>Resultado</h4><p style="margin:4px 0">' + esc(resultadoTxt) + ' · ' + fmtDate(c.dateISO) + ' · duração ' + fmtDur(c.durationSec) + '</p>'
+        + '<h4>Pós-fechamento</h4>' + posHtml;
+    }
     function renderList(){
       var list = filteredCalls(), box = $("callList");
       if(!calls.length){ box.innerHTML = '<div class="empty"><div class="big">Nenhuma ligação ainda</div>Grave a primeira ligação na aba Gravar e a análise aparece aqui, organizada por mês, dia e ano.</div>'; return; }
@@ -1104,18 +1286,36 @@ function excluirLigacao(b) {
       list.forEach(function(c){
         var g = monthLabel(monthKey(c.dateISO));
         if(g !== lastGroup){ html += '<div class="month-group">' + esc(g) + "</div>"; lastGroup = g; }
-        html += '<div class="call-item" data-open="' + c.id + '" role="button" tabindex="0">'
+        html += '<div class="call-entry">'
+          + '<div class="call-item" data-open="' + c.id + '" role="button" tabindex="0">'
           + (isShortTranscript(c.transcript)
               ? '<div class="score-badge">—<small>SEM NOTA</small></div>'
               : '<div class="score-badge ' + scoreClass(c.overall) + '">' + c.overall.toFixed(1).replace(".", ",") + "<small>NOTA</small></div>")
           + '<div class="meta"><div class="name">' + esc(c.clientName) + ((c.hasAudio || c.audioUrl) ? ' <span title="Tem gravação">🎧</span>' : "") + '</div>'
           + '<div class="when">' + fmtDate(c.dateISO) + " · duração " + fmtDur(c.durationSec) + '</div>'
-          + '<div class="pills">' + outcomePill(c) + payPill(c) + "</div></div></div>";
+          + '<div class="pills">' + outcomePill(c) + payPill(c) + "</div></div></div>"
+          + '<div class="analysis-actions"><button type="button" class="btn small" data-analysis-toggle="' + c.id + '">Ver análise</button><button type="button" class="btn small ghost" data-open-btn="' + c.id + '">Abrir detalhes</button></div>'
+          + '<div class="inline-analysis" id="inline-' + c.id + '" hidden>' + buildInlineAnalysisHtml(c) + "</div>"
+          + "</div>";
       });
       box.innerHTML = html;
       box.querySelectorAll("[data-open]").forEach(function(el){
         el.addEventListener("click", function(){ openCall(el.getAttribute("data-open")); });
         el.addEventListener("keydown", function(e){ if(e.key === "Enter") openCall(el.getAttribute("data-open")); });
+      });
+      box.querySelectorAll("[data-open-btn]").forEach(function(btn){
+        btn.addEventListener("click", function(e){ e.stopPropagation(); openCall(btn.getAttribute("data-open-btn")); });
+      });
+      box.querySelectorAll("[data-analysis-toggle]").forEach(function(btn){
+        btn.addEventListener("click", function(e){
+          e.stopPropagation();
+          var id = btn.getAttribute("data-analysis-toggle");
+          var panel = document.getElementById("inline-" + id);
+          if(!panel) return;
+          var willShow = panel.hidden;
+          panel.hidden = !willShow;
+          btn.textContent = willShow ? "Ocultar análise" : "Ver análise";
+        });
       });
     }
     function fillFilters(){
