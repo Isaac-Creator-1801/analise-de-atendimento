@@ -384,14 +384,16 @@ function doGet(e) {
       audioLink: r[15]
     });
   }
-  return saida_({ ok: true, ligacoes: lista });
+  return saida_({ ok: true, versao: VERSAO_SERVIDOR, ligacoes: lista });
 }
 
 function doPost(e) {
   var b = JSON.parse(e.postData.contents);
   if (b.action === "salvarAudio")    return saida_(salvarAudio(b));
   if (b.action === "excluirLigacao") return saida_(excluirLigacao(b));
-  return saida_(salvarLigacao(b)); // action: "salvarLigacao"
+  if (b.action === "analisar")       return saida_(analisar_(b));
+  if (!b.action || b.action === "salvarLigacao") return saida_(salvarLigacao(b));
+  return saida_({ ok: false, erro: "acao" });
 }
 
 /* Grava a ligação como uma linha na planilha (cria ou atualiza
@@ -466,7 +468,61 @@ function excluirLigacao(b) {
     if (String(ids[i][0]) === String(b.id)) { sh.deleteRow(i + 1); break; }
   }
   return { ok: true, id: b.id };
-}</pre>
+}
+
+/* ==== Análise por IA (Groq) — início ====
+   A chave da Groq e a chave de acesso ficam só nas Propriedades do
+   script (Configurações do projeto → Propriedades do script):
+     GROQ_API_KEY = a chave criada em console.groq.com/keys
+     CHAVE_ACESSO = uma senha inventada (12 caracteres ou mais), digitada
+                    também no site, em Configurações → Análise por IA
+   Opcional: GROQ_MODELO (padrão: openai/gpt-oss-120b).
+   O site manda as instruções e o formato da resposta; aqui o pedido é
+   conferido, os números longos são escondidos e a Groq é chamada. */
+var VERSAO_SERVIDOR = 2;
+var ABA_IA = "AnalisesIA";
+var CAB_IA = ["id", "hash", "resultado", "data", "analise"];
+var ABA_RELATORIO = "Relatorio";
+var CAB_RELATORIO = ["data", "base", "total", "relatorio"];
+var GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+var GROQ_MODELO_PADRAO = "openai/gpt-oss-120b";
+var LIMITE_ANTIGAS_DIA = 10;
+var MAX_TRANSCRICAO = 9000;
+var MAX_TRANSCRICAO_REDUZIDA = 5000;
+var RESULTADOS_IA = { fechou: "Fechou a venda", retorno: "Ficou de retornar", nao_fechou: "Não fechou" };
+
+function iaConfig_() {
+  var p = PropertiesService.getScriptProperties();
+  return { groq: p.getProperty("GROQ_API_KEY") || "", chave: p.getProperty("CHAVE_ACESSO") || "",
+           modelo: p.getProperty("GROQ_MODELO") || GROQ_MODELO_PADRAO };
+}
+
+/* Devolve null quando o pedido pode seguir; senão, o erro. */
+function iaAutorizar_(b, cfg) {
+  if (!cfg.groq || !cfg.chave || cfg.chave.length &lt; 12) return { ok: false, erro: "config" };
+  if (typeof b.chave !== "string" || b.chave !== cfg.chave) return { ok: false, erro: "chave" };
+  return null;
+}
+
+function texto_(v, min, max) { return typeof v === "string" &amp;&amp; v.length &gt;= min &amp;&amp; v.length &lt;= max; }
+function objeto_(v) { return !!v &amp;&amp; typeof v === "object" &amp;&amp; !Array.isArray(v); }
+function tem_(obj, k) { return typeof k === "string" &amp;&amp; Object.prototype.hasOwnProperty.call(obj, k); }
+
+/* Analisa uma ligação. Pedido: chave, ligacaoId, tipo ("nova" ou
+   "antiga"), resultado, transcricao, sistema, esquema, versao. */
+function analisar_(b) {
+  var cfg = iaConfig_();
+  var negado = iaAutorizar_(b, cfg);
+  if (negado) return negado;
+  var tipo = b.tipo || "nova";
+  if (!texto_(b.ligacaoId, 1, 100) || !tem_(RESULTADOS_IA, b.resultado) || typeof b.transcricao !== "string" ||
+      !texto_(b.sistema, 1, 15000) || !objeto_(b.esquema) || (tipo !== "nova" &amp;&amp; tipo !== "antiga")) {
+    return { ok: false, erro: "pedido" };
+  }
+  if (b.transcricao.trim().length &lt; 40) return { ok: false, erro: "curta" };
+  return { ok: false, erro: "groq" };
+}
+/* ==== Análise por IA (Groq) — fim ==== */</pre>
             <button type="button" class="btn small" id="btnCopyGas">Copiar código do Apps Script</button>
           </div>
 
