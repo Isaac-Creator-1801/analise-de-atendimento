@@ -348,6 +348,9 @@
    Cole TODO este código no Apps Script da planilha
    (Extensões → Apps Script), salve, rode "instalar" uma vez
    e implante como App da Web (acesso: qualquer pessoa).
+   Se o projeto do Apps Script não foi aberto de dentro da planilha,
+   crie em Configurações do projeto → Propriedades do script a
+   propriedade PLANILHA_ID com o ID da planilha (ou o link dela).
    ============================================================ */
 
 var ABA = "Ligacoes";
@@ -358,8 +361,24 @@ var CABECALHO = ["id", "data", "cliente", "telefone", "duracao_seg",
 
 function instalar() { aba_(); }
 
-function aba_() {
+/* A planilha das ligações. Aberto de dentro da planilha, o projeto já
+   está ligado a ela; se não, abre pela propriedade PLANILHA_ID. */
+function planilha_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (ss) return ss;
+  var valor = String(PropertiesService.getScriptProperties().getProperty("PLANILHA_ID") || "").trim();
+  var link = /\/d\/([a-zA-Z0-9_-]+)/.exec(valor);
+  var id = link ? link[1] : valor;
+  if (!id) throw new Error("Não achei a planilha: crie a propriedade PLANILHA_ID (Configurações do projeto → Propriedades do script) com o ID da planilha.");
+  try {
+    return SpreadsheetApp.openById(id);
+  } catch (err) {
+    throw new Error("Não consegui abrir a planilha da propriedade PLANILHA_ID; confira o ID. (" + (err &amp;&amp; err.message) + ")");
+  }
+}
+
+function aba_() {
+  var ss = planilha_();
   var sh = ss.getSheetByName(ABA);
   if (!sh) { sh = ss.insertSheet(ABA); sh.appendRow(CABECALHO); }
   return sh;
@@ -584,7 +603,7 @@ function usuarioIA_(resultado, texto, longa) {
 }
 
 function abaIA_(nome, cab) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = planilha_();
   var sh = ss.getSheetByName(nome);
   if (!sh) { sh = ss.insertSheet(nome); sh.appendRow(cab); }
   return sh;
@@ -3217,7 +3236,7 @@ function testarIA() {
        salvo. Ao publicar uma versão nova, some 1 ao número abaixo
        (1, 2, 3...): é ele que faz o aviso aparecer em quem está com a aba
        aberta, e aparece no rodapé e em Configurações como "Versão N". */
-    var APP_VERSION = "2";
+    var APP_VERSION = "3";
     var UPDATE_CHECK_MS = 10 * 60 * 1000, updateLastCheck = 0;
     function parseAppVersion(html){ var m = /var APP_VERSION = "(\d[^"]*)"/.exec(html || ""); return m ? m[1] : null; }
     function appVersionLabel(){ return "Versão " + APP_VERSION; }
