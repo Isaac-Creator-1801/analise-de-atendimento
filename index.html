@@ -1124,7 +1124,8 @@ function testarIA() {
     var LS_CALLS = "aa_calls_v2", LS_CFG = "aa_cfg_v2";
     var calls = [];
     try { calls = JSON.parse(localStorage.getItem(LS_CALLS) || "[]"); } catch(e){ calls = []; }
-    function persist(){ try { localStorage.setItem(LS_CALLS, JSON.stringify(calls)); } catch(e){ toast("Espaço do navegador cheio — exporte um backup em Configurações."); } }
+    function persist(){ try { localStorage.setItem(LS_CALLS, JSON.stringify(calls)); } catch(e){ toast("Espaço do navegador cheio — exporte um backup em Configurações."); }
+      if(typeof iaAvisar === "function") iaAvisar(); }
 
     /* Áudio no IndexedDB (o localStorage não aguenta arquivos de áudio) */
     var idb = null;
@@ -1160,8 +1161,10 @@ function testarIA() {
       fr.onerror = function(){ res(""); }; fr.readAsDataURL(blob); }); }
     /* Salva/atualiza a ligação na planilha via Apps Script. Se a ligação
        tem áudio local e ainda não está no Drive, envia o áudio junto
-       (base64) e guarda o link devolvido pelo Apps Script. */
-    function gasSaveCall(call, blobOpt){
+       (base64) e guarda o link devolvido pelo Apps Script. Com semAudio
+       (análise da IA), manda só os dados: o Apps Script mantém o link do
+       áudio que já estiver na planilha. */
+    function gasSaveCall(call, blobOpt, semAudio){
       if(!gasOn()) return Promise.resolve(false);
       var cfg = getCfg();
       var payload = { action: "salvarLigacao", id: call.id, data: call.dateISO, cliente: call.clientName, telefone: call.clientPhone,
@@ -1178,7 +1181,7 @@ function testarIA() {
       /* Tenta enviar o áudio sempre que houver áudio, mesmo sem ID de
          pasta configurado: o servidor (Apps Script) cria a pasta
          sozinho no Drive da conta dona do script. */
-      if(call.audioUrl) return send();
+      if(call.audioUrl || semAudio) return send();
       var getBlob = blobOpt ? Promise.resolve(blobOpt) : idbGet(call.id);
       return getBlob.then(function(blob){
         if(!blob) return send();
@@ -1193,7 +1196,7 @@ function testarIA() {
       var sep = cfg.gasUrl.indexOf("?") === -1 ? "?" : "&";
       return fetch(cfg.gasUrl + sep + "action=listar")
         .then(function(r){ return r.ok ? r.json() : null; })
-        .then(function(j){ return (j && j.ligacoes) ? j.ligacoes : null; })
+        .then(function(j){ if(!(j && j.ligacoes)) return null; GAS_SERVIDOR_VERSAO = Number(j.versao) || 1; return j.ligacoes; })
         .catch(function(){ return null; }); }
     function gasDeleteCall(id){ if(!gasOn()) return;
       fetch(getCfg().gasUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "excluirLigacao", id: id }) }).catch(function(){}); }
@@ -2745,6 +2748,97 @@ function testarIA() {
           versaoResultado: VERSAO_RESULTADO, iaEm: new Date().toISOString()
         }
       };
+    }
+    /* ---- fila: uma ligação por vez, novas antes das antigas ----
+       Começa sozinha quando o Google está conectado, o aparelho tem a
+       chave de acesso e o Apps Script já é a versão 2 (lida na listagem).
+       Cada resposta decide a espera até o próximo pedido: 60 s depois de
+       uma análise nova (cota da Groq), o tempo pedido pela Groq quando a
+       cota acaba, e para tudo se a chave estiver errada. */
+    var GAS_SERVIDOR_VERSAO = 0; /* versão do Apps Script lida na listagem (0 = ainda não leu) */
+    var IA_CHAVE_LS = "aa_ia_chave";
+    var iaEstado = { rodando: false, timer: null, proximaEm: 0, parada: "", ultimoErro: "", pulados: {}, antigasPausadas: "", feitas: 0 };
+    function iaAgora(){ return Date.now(); }
+    function iaHoje(agora){ var d = new Date(agora); function dd(n){ return (n < 10 ? "0" : "") + n; } return d.getFullYear() + "-" + dd(d.getMonth() + 1) + "-" + dd(d.getDate()); }
+    function iaChave(){ try { return String(localStorage.getItem(IA_CHAVE_LS) || "").trim(); } catch(e){ return ""; } }
+    function iaConfigurada(){ return gasOn() && !!iaChave() && GAS_SERVIDOR_VERSAO >= 2; }
+    function iaAssinatura(c){ return String(c.outcome) + "|" + String(c.transcript); }
+    function iaPrecisa(c){
+      return !!c && typeof c.transcript === "string" && c.transcript.trim().length >= 40
+        && !(c.analysis && c.analysis.fonte === "ia") && iaEstado.pulados[c.id] !== iaAssinatura(c);
+    }
+    function iaTempo(c){ var t = new Date(c.dateISO).getTime(); return isNaN(t) ? 0 : t; }
+    function iaTipo(c, agora){ var t = iaTempo(c); return (t && agora - t <= 48 * 3600000) ? "nova" : "antiga"; }
+    function iaProxima(agora){
+      var novas = [], antigas = [];
+      calls.forEach(function(c){ if(iaPrecisa(c)) (iaTipo(c, agora) === "nova" ? novas : antigas).push(c); });
+      function recentes(a, b){ return iaTempo(b) - iaTempo(a); }
+      if(novas.length) return novas.sort(recentes)[0];
+      if(antigas.length && iaEstado.antigasPausadas !== iaHoje(agora)) return antigas.sort(recentes)[0];
+      return null;
+    }
+    function iaAchar(id){ for(var i = 0; i < calls.length; i++){ if(calls[i].id === id) return calls[i]; } return null; }
+    function iaAgendar(ms){
+      if(iaEstado.timer) clearTimeout(iaEstado.timer);
+      iaEstado.proximaEm = iaAgora() + ms;
+      iaEstado.timer = setTimeout(function(){ iaEstado.timer = null; iaRodarFila(); }, ms);
+    }
+    /* Chamado a cada gravação no aparelho (persist): começa a fila se há
+       ligação esperando e nada está agendado nem em andamento. */
+    function iaAvisar(){
+      if(iaEstado.rodando || iaEstado.timer || iaEstado.parada || !iaConfigurada()) return;
+      if(iaProxima(iaAgora())) iaAgendar(2000);
+    }
+    /* POST ao Apps Script; devolve o JSON ou null (sem rede, resposta que
+       não é JSON ou mais de `ms` sem resposta). */
+    function iaPedir(corpo, ms){
+      var ctrl = (typeof AbortController === "function") ? new AbortController() : null;
+      var opcoes = { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(corpo) };
+      if(ctrl) opcoes.signal = ctrl.signal;
+      return new Promise(function(resolve){
+        var acabou = false;
+        function fim(v){ if(acabou) return; acabou = true; clearTimeout(relogio); resolve(v); }
+        var relogio = setTimeout(function(){ if(ctrl) ctrl.abort(); fim(null); }, ms);
+        fetch(getCfg().gasUrl, opcoes).then(function(r){ return r.json(); }).then(function(j){ fim(j); }, function(){ fim(null); });
+      });
+    }
+    function iaRodarFila(){
+      if(iaEstado.rodando || iaEstado.parada || !iaConfigurada()) return;
+      var agora = iaAgora(), c = iaProxima(agora);
+      if(!c) return;
+      var env = { id: c.id, transcricao: c.transcript, resultado: c.outcome, assinatura: iaAssinatura(c) };
+      iaEstado.rodando = true;
+      iaPedir({ action: "analisar", chave: iaChave(), ligacaoId: c.id, tipo: iaTipo(c, agora), resultado: c.outcome,
+                transcricao: c.transcript, sistema: iaSistema(), esquema: iaEsquema(), versao: IA_VERSAO_PROMPT }, 120000)
+        .then(function(r){
+          var espera;
+          try { espera = iaTratar(r, env); } catch(e){ iaEstado.ultimoErro = "interno"; espera = 300000; }
+          iaEstado.rodando = false;
+          if(espera >= 0 && iaProxima(iaAgora())) iaAgendar(espera);
+        });
+    }
+    /* Aplica a resposta e devolve a espera até o próximo pedido em ms
+       (-1 = fila parada até a chave ser corrigida). */
+    function iaTratar(r, env){
+      if(!r || typeof r !== "object"){ iaEstado.ultimoErro = "rede"; return 120000; }
+      if(r.ok === true){
+        var c = iaAchar(env.id);
+        if(!c || c.transcript !== env.transcricao || c.outcome !== env.resultado) return 5000; /* a ligação mudou: resposta velha */
+        var res = iaParaLigacao(r.analise, r.longa);
+        if(!res){ iaEstado.pulados[env.id] = env.assinatura; iaEstado.ultimoErro = "formato"; return 60000; }
+        c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
+        iaEstado.ultimoErro = ""; iaEstado.feitas++;
+        persist(); gasSaveCall(c, null, true); renderAll();
+        return r.reaproveitada ? 5000 : 60000;
+      }
+      var erro = String(r.erro || "groq");
+      iaEstado.ultimoErro = erro;
+      if(erro === "cota") return Math.min(3600, (Number(r.espera) || 60) + 5) * 1000;
+      if(erro === "limite_antigas"){ iaEstado.antigasPausadas = iaHoje(iaAgora()); return 5000; }
+      if(erro === "chave" || erro === "config" || erro === "groq_chave"){ iaEstado.parada = erro; return -1; }
+      if(erro === "formato" || erro === "grande" || erro === "pedido" || erro === "curta"){ iaEstado.pulados[env.id] = env.assinatura; return 60000; }
+      if(erro === "ocupado") return 30000;
+      return 300000;
     }
     /* ---- fim da análise pela IA ---- */
 
