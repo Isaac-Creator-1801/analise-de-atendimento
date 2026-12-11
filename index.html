@@ -2628,6 +2628,126 @@ function testarIA() {
         + '<div class="card"><h3>🏆 O que as melhores ligações têm em comum</h3>' + (bestList.length ? "<ul class='tight'>" + bestList.map(function(k){ return "<li>" + esc(k) + " forte em " + bestParams[k] + " das " + best.length + " melhores ligações.</li>"; }).join("") + "</ul>" : '<p class="hint">Ainda não há ligações com nota alta o bastante para extrair o padrão.</p>') + "</div>";
     }
 
+    /* ---------------- análise pela IA (Groq, pelo Apps Script) ---------------- */
+    /* A IA (Groq, plano grátis) lê a transcrição e devolve, para cada
+       critério, a nota, o porquê e o trecho que mostra isso; também o que
+       funcionou, o que melhorar, objeções e alertas. O site monta as
+       instruções e o formato da resposta a partir do roteiro (PARAMS,
+       ALERTS, OBJECTIONS); o Apps Script guarda a chave da Groq, esconde
+       números e faz a chamada. A análise por frases continua valendo
+       enquanto a da IA não chega ou quando ela falha. */
+    var IA_VERSAO_PROMPT = 1;
+
+    function iaSistema(){
+      var linhas = [
+        "Você avalia ligações de venda da NervoVision. O vendedor é o Gabriel. Ele liga para pessoas que pediram informação no WhatsApp sobre um suplemento para a visão. Muitos clientes são idosos.",
+        "A transcrição foi feita automaticamente pelo celular: pode ter palavras erradas e frases cortadas, e não diz quem está falando. Deduza pelo contexto quem fala. CPF e telefones aparecem como [número oculto].",
+        "",
+        "O que fazer:",
+        "1. Dê uma nota de 0 a 10 para cada um dos 8 critérios abaixo, olhando só o que o Gabriel fez nesta ligação. 0 a 3: não fez ou fez errado. 4 a 6: fez pela metade. 7 a 8: fez bem. 9 a 10: fez exatamente como o roteiro pede.",
+        "2. Em cada critério, copie em \"trecho\" a fala da transcrição que mostra o que aconteceu, exatamente como está escrita (no máximo uma frase). Se o critério não apareceu, deixe \"trecho\" vazio.",
+        "3. Em \"porque\", explique a nota em 1 ou 2 frases curtas, falando direto com o Gabriel (\"você...\"). Se faltou algo, diga o que faltou e dê um exemplo do que falar.",
+        "4. Em \"alertas\", liste cada vez que o Gabriel fez algo da lista de alertas abaixo, com o trecho e a correção. Cada alerta tira 1 ponto da nota geral: só marque quando estiver claro na transcrição. Se não houve, deixe a lista vazia.",
+        "5. Em \"objecoes\", liste cada objeção que o cliente fez, com o trecho e a resposta que o Gabriel deveria dar (use a resposta do roteiro quando servir; se ele respondeu bem, diga isso). Se não houve, deixe a lista vazia.",
+        "6. Em \"funcionou\", até 4 coisas que o Gabriel fez bem e deve manter. Em \"melhorar\", até 4 coisas para melhorar, da mais importante para a menos importante, cada uma com o que falar no lugar.",
+        "7. Em \"veredito\", 2 ou 3 frases explicando por que a ligação terminou com o resultado registrado.",
+        "8. Em \"proximos\", até 4 próximos passos concretos com este cliente (o que fazer e quando).",
+        "",
+        "Regras:",
+        "- Use só o que está na transcrição. Não invente falas nem fatos.",
+        "- O resultado registrado (Fechou a venda, Ficou de retornar ou Não fechou) vem antes da transcrição. Use-o no veredito e nos próximos passos, mas não mude as notas por causa dele.",
+        "- Se a mensagem disser \"ligação longa\", o meio da conversa foi cortado: não tire ponto pelo que pode ter acontecido no trecho omitido.",
+        "- Escreva em português do Brasil, simples e direto, sem termos técnicos e sem palavras em inglês.",
+        "- Nunca sugira prometer cura ou resultado, inventar desconto ou escassez, ou dizer que o produto não tem contraindicação.",
+        "",
+        "Os 8 critérios (a palavra entre parênteses é a chave usada em \"notas\"):"
+      ];
+      PARAMS.forEach(function(p){ linhas.push("- " + p.name + " (" + p.key + "): " + p.desc); });
+      linhas.push("", "Alertas (atitudes contra o roteiro):");
+      ALERTS.forEach(function(a){ linhas.push("- " + a.type + ". Correção: " + a.fix); });
+      linhas.push("- Falou o preço antes da sondagem. Correção: a ordem do roteiro é sondagem, qualificação do pagamento, valor e só então o preço.");
+      linhas.push("", "Objeções comuns e a resposta do roteiro:");
+      OBJECTIONS.forEach(function(o){ linhas.push("- " + o.type + ": " + o.response); });
+      return linhas.join("\n").slice(0, 12000);
+    }
+
+    /* Formato da resposta (modo strict da Groq: todo objeto fecha com
+       additionalProperties false e lista todas as chaves em required).
+       Em cada critério o trecho e o porquê vêm antes da nota, para a
+       nota sair depois da justificativa. */
+    function iaObjeto(props){
+      var o = { type: "object", properties: {}, required: [], additionalProperties: false };
+      Object.keys(props).forEach(function(k){ o.properties[k] = props[k]; o.required.push(k); });
+      return o;
+    }
+    function iaEsquema(){
+      var txt = { type: "string" }, lista = { type: "array", items: { type: "string" } }, notas = {};
+      PARAMS.forEach(function(p){ notas[p.key] = iaObjeto({ trecho: { type: "string" }, porque: { type: "string" }, nota: { type: "number" } }); });
+      return iaObjeto({
+        notas: iaObjeto(notas),
+        alertas: { type: "array", items: iaObjeto({ tipo: txt, trecho: txt, correcao: txt }) },
+        objecoes: { type: "array", items: iaObjeto({ tipo: txt, trecho: txt, resposta: txt }) },
+        funcionou: lista, melhorar: lista, veredito: txt, proximos: lista
+      });
+    }
+
+    /* Leitura da resposta: nota em número ou texto ("7", "7,5"), limitada
+       a 0–10 com 1 casa. Nota faltando ou que não é número invalida tudo
+       (null): a ligação fica com a análise por frases. */
+    function iaTexto(v, max){
+      if(typeof v !== "string") return "";
+      v = v.trim();
+      return v.length > max ? v.slice(0, max - 1) + "…" : v;
+    }
+    function iaLista(v, max){
+      if(!Array.isArray(v)) return [];
+      return v.map(function(x){ return iaTexto(x, max); }).filter(function(x){ return x; }).slice(0, 6);
+    }
+    function iaItens(v, resposta, nome){
+      /* [{tipo, trecho, <resposta>}] da IA → [{type, quote, <nome>}] do site */
+      var saida = [];
+      (Array.isArray(v) ? v : []).forEach(function(x){
+        if(!x || typeof x !== "object") return;
+        var tipo = iaTexto(x.tipo, 200); if(!tipo) return;
+        var item = { type: tipo, quote: iaTexto(x.trecho, 400) };
+        item[nome] = iaTexto(x[resposta], 600);
+        saida.push(item);
+      });
+      return saida.slice(0, 6);
+    }
+    function iaNota(v){
+      if(typeof v === "string"){
+        if(!/^\s*-?\d+(?:[.,]\d+)?\s*$/.test(v)) return null;
+        v = Number(v.replace(",", "."));
+      }
+      if(typeof v !== "number" || !isFinite(v)) return null;
+      return Math.round(Math.min(10, Math.max(0, v)) * 10) / 10;
+    }
+    function iaParaLigacao(json, longa){
+      if(!json || typeof json !== "object" || Array.isArray(json)) return null;
+      if(!json.notas || typeof json.notas !== "object" || Array.isArray(json.notas)) return null;
+      var scores = {}, porques = {}, soma = 0;
+      for(var i = 0; i < PARAMS.length; i++){
+        var p = PARAMS[i], n = json.notas[p.key];
+        if(!n || typeof n !== "object") return null;
+        var nota = iaNota(n.nota);
+        if(nota === null) return null;
+        scores[p.key] = nota; soma += nota;
+        porques[p.key] = { texto: iaTexto(n.porque, 800), trecho: iaTexto(n.trecho, 400) };
+      }
+      var alerts = iaItens(json.alertas, "correcao", "fix");
+      var overall = Math.round(Math.max(0, soma / PARAMS.length - Math.min(4, alerts.length)) * 10) / 10;
+      return {
+        scores: scores, overall: overall, objections: iaItens(json.objecoes, "resposta", "response"),
+        analysis: {
+          worked: iaLista(json.funcionou, 600), improve: iaLista(json.melhorar, 600), verdict: iaTexto(json.veredito, 1200),
+          nextSteps: iaLista(json.proximos, 600), alerts: alerts, why: porques, fonte: "ia", longa: !!longa,
+          versaoResultado: VERSAO_RESULTADO, iaEm: new Date().toISOString()
+        }
+      };
+    }
+    /* ---- fim da análise pela IA ---- */
+
     /* ---------------- configurações / backup ---------------- */
     function renderConfig(){
       var c = getCfg(); $("cfgGasUrl").value = c.gasUrl || ""; $("cfgDriveId").value = c.driveFolderId || ""; $("cfgSheetId").value = c.sheetId || "";
