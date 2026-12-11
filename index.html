@@ -392,6 +392,8 @@ function doPost(e) {
   if (b.action === "salvarAudio")    return saida_(salvarAudio(b));
   if (b.action === "excluirLigacao") return saida_(excluirLigacao(b));
   if (b.action === "analisar")       return saida_(analisar_(b));
+  if (b.action === "gerarRelatorio") return saida_(gerarRelatorio_(b));
+  if (b.action === "lerRelatorio")   return saida_(lerRelatorio_(b));
   if (!b.action || b.action === "salvarLigacao") return saida_(salvarLigacao(b));
   return saida_({ ok: false, erro: "acao" });
 }
@@ -657,6 +659,74 @@ function analisarComTrava_(b, cfg, tipo) {
   else sh.appendRow(linha);
   if (tipo === "antiga") somarAntiga_(props);
   return { ok: true, analise: r.json, longa: curto.longa, reaproveitada: false };
+}
+/* Relatório geral: o site manda o resumo das análises da IA; a resposta
+   fica guardada na aba Relatorio (só o último) para os dois aparelhos. */
+function gerarRelatorio_(b) {
+  var cfg = iaConfig_();
+  var negado = iaAutorizar_(b, cfg);
+  if (negado) return negado;
+  if (!texto_(b.sistema, 1, 15000) || !objeto_(b.esquema) || !texto_(b.texto, 1, 12000) ||
+      typeof b.base !== "number" || typeof b.total !== "number") return { ok: false, erro: "pedido" };
+  var trava = LockService.getScriptLock();
+  if (!trava.tryLock(25000)) return { ok: false, erro: "ocupado" };
+  try {
+    var r = chamarGroq_(cfg, b.sistema, mascarar_(b.texto), b.esquema);
+    if (!r.ok) return r;
+    var data = new Date().toISOString();
+    var sh = abaIA_(ABA_RELATORIO, CAB_RELATORIO);
+    var linha = [data, b.base, b.total, JSON.stringify(r.json)];
+    if (sh.getLastRow() &gt;= 2) sh.getRange(2, 1, 1, linha.length).setValues([linha]);
+    else sh.appendRow(linha);
+    return { ok: true, relatorio: r.json, data: data, base: b.base, total: b.total };
+  } finally {
+    trava.releaseLock();
+  }
+}
+
+function lerRelatorio_(b) {
+  var cfg = iaConfig_();
+  var negado = iaAutorizar_(b, cfg);
+  if (negado) return negado;
+  var sh = abaIA_(ABA_RELATORIO, CAB_RELATORIO);
+  if (sh.getLastRow() &lt; 2) return { ok: true, relatorio: null };
+  var v = sh.getRange(2, 1, 1, 4).getValues()[0];
+  try {
+    return { ok: true, relatorio: JSON.parse(v[3]), data: (v[0] instanceof Date) ? v[0].toISOString() : String(v[0]),
+             base: Number(v[1]) || 0, total: Number(v[2]) || 0 };
+  } catch (err) {
+    return { ok: true, relatorio: null };
+  }
+}
+
+/* Teste pelo editor do Apps Script: escolha "testarIA" e clique em
+   Executar. O registro mostra se a Groq respondeu, quantos tokens o
+   pedido usou e os limites da conta. Usa uma ligação inventada. */
+function testarIA() {
+  var cfg = iaConfig_();
+  if (!cfg.groq) {
+    Logger.log("Falta a propriedade GROQ_API_KEY (Configurações do projeto → Propriedades do script).");
+    return;
+  }
+  if (!cfg.chave || cfg.chave.length &lt; 12) {
+    Logger.log("Atenção: falta a propriedade CHAVE_ACESSO (12 caracteres ou mais). Sem ela o site não consegue pedir análises.");
+  }
+  var esquema = { type: "object", properties: { nota: { type: "number" }, porque: { type: "string" } },
+                  required: ["nota", "porque"], additionalProperties: false };
+  var ligacao = "Vendedor: Alô, boa tarde! Aqui é o Gabriel. A senhora pediu informação sobre o suplemento para a visão? " +
+    "Cliente: Pedi sim. Vendedor: O que mais incomoda a senhora hoje? Cliente: A vista embaça quando eu leio. " +
+    "Vendedor: Entendi. Posso explicar como funciona e a senhora decide com calma.";
+  var r = chamarGroq_(cfg, "Você avalia a abertura de uma ligação de vendas. Dê uma nota de 0 a 10 e diga o porquê em uma frase.",
+    usuarioIA_("retorno", ligacao, false), esquema);
+  Logger.log("Modelo: " + cfg.modelo);
+  if (!r.ok) {
+    Logger.log("A Groq NÃO respondeu certo. Erro: " + r.erro + (r.status ? " (status " + r.status + ")" : "") +
+      (r.espera ? " (esperar " + r.espera + " s)" : ""));
+    return;
+  }
+  Logger.log("A Groq respondeu certo: " + JSON.stringify(r.json));
+  Logger.log("Tokens usados neste teste: " + JSON.stringify(r.uso));
+  Logger.log("Limites da conta: " + JSON.stringify(r.limites));
 }
 /* ==== Análise por IA (Groq) — fim ==== */</pre>
             <button type="button" class="btn small" id="btnCopyGas">Copiar código do Apps Script</button>
