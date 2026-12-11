@@ -2384,6 +2384,11 @@ function testarIA() {
       ySel.value = cur;
       var mSel = $("fltMonth"); if(mSel.options.length <= 1){ mSel.innerHTML = '<option value="">Todos</option>' + MONTHS_PT.map(function(mn, i){ return '<option value="' + (i + 1) + '">' + mn + "</option>"; }).join(""); }
     }
+    /* Filtros da lista: escolher o ano, o mês ou o resultado, ou digitar
+       na busca, refaz a lista na hora (antes nada estava ligado a eles e a
+       lista só mudava quando a página se atualizava sozinha). */
+    ["fltYear", "fltMonth", "fltOutcome"].forEach(function(id){ $(id).addEventListener("change", function(){ renderList(); }); });
+    $("fltSearch").addEventListener("input", function(){ renderList(); });
 
     /* -------- transcrição sob demanda no detalhe da ligação --------
        Botão "Transcrever agora": pega o áudio daquela ligação (o blob
@@ -3259,7 +3264,7 @@ function testarIA() {
        salvo. Ao publicar uma versão nova, some 1 ao número abaixo
        (1, 2, 3...): é ele que faz o aviso aparecer em quem está com a aba
        aberta, e aparece no rodapé e em Configurações como "Versão N". */
-    var APP_VERSION = "5";
+    var APP_VERSION = "6";
     var UPDATE_CHECK_MS = 10 * 60 * 1000, updateLastCheck = 0;
     function parseAppVersion(html){ var m = /var APP_VERSION = "(\d[^"]*)"/.exec(html || ""); return m ? m[1] : null; }
     function appVersionLabel(){ return "Versão " + APP_VERSION; }
