@@ -481,7 +481,7 @@ function excluirLigacao(b) {
    conferido, os números longos são escondidos e a Groq é chamada. */
 var VERSAO_SERVIDOR = 2;
 var ABA_IA = "AnalisesIA";
-var CAB_IA = ["id", "hash", "resultado", "data", "analise"];
+var CAB_IA = ["id", "hash", "resultado", "data", "analise", "longa"];
 var ABA_RELATORIO = "Relatorio";
 var CAB_RELATORIO = ["data", "base", "total", "relatorio"];
 var GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -577,6 +577,41 @@ function usuarioIA_(resultado, texto, longa) {
     "\n\nTranscrição:\n" + texto;
 }
 
+function abaIA_(nome, cab) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(nome);
+  if (!sh) { sh = ss.insertSheet(nome); sh.appendRow(cab); }
+  return sh;
+}
+
+/* Marca curta do texto pedido: se a ligação não mudou, a análise já
+   feita é devolvida sem chamar a Groq de novo. */
+function hash_(s) {
+  var h = 5381;
+  for (var i = 0; i &lt; s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) &gt;&gt;&gt; 0;
+  return "h" + h.toString(16) + "-" + s.length;
+}
+
+function lerCacheIA_(sh, id) {
+  var v = sh.getDataRange().getValues();
+  for (var i = 1; i &lt; v.length; i++) {
+    if (String(v[i][0]) === id) return { linha: i + 1, hash: String(v[i][1]), analise: v[i][4], longa: v[i][5] === true || v[i][5] === "true" };
+  }
+  return null;
+}
+
+/* Ligações antigas analisadas hoje (no máximo LIMITE_ANTIGAS_DIA), para
+   sobrar cota da Groq para as ligações novas. */
+function hojeIA_() { return Utilities.formatDate(new Date(), "America/Sao_Paulo", "yyyy-MM-dd"); }
+function antigasHoje_(props) {
+  var x = null;
+  try { x = JSON.parse(props.getProperty("IA_ANTIGAS") || "null"); } catch (err) {}
+  return (x &amp;&amp; x.dia === hojeIA_()) ? (Number(x.n) || 0) : 0;
+}
+function somarAntiga_(props) {
+  props.setProperty("IA_ANTIGAS", JSON.stringify({ dia: hojeIA_(), n: antigasHoje_(props) + 1 }));
+}
+
 /* Analisa uma ligação. Pedido: chave, ligacaoId, tipo ("nova" ou
    "antiga"), resultado, transcricao, sistema, esquema, versao. */
 function analisar_(b) {
@@ -589,6 +624,26 @@ function analisar_(b) {
     return { ok: false, erro: "pedido" };
   }
   if (b.transcricao.trim().length &lt; 40) return { ok: false, erro: "curta" };
+  var trava = LockService.getScriptLock();
+  if (!trava.tryLock(25000)) return { ok: false, erro: "ocupado" };
+  try {
+    return analisarComTrava_(b, cfg, tipo);
+  } finally {
+    trava.releaseLock();
+  }
+}
+
+/* Com a trava: dois aparelhos pedindo a mesma ligação não gastam a
+   cota duas vezes (o segundo recebe a análise guardada). */
+function analisarComTrava_(b, cfg, tipo) {
+  var sh = abaIA_(ABA_IA, CAB_IA);
+  var hash = hash_(b.transcricao + "|" + b.resultado + "|" + String(b.versao === undefined ? "" : b.versao));
+  var achado = lerCacheIA_(sh, b.ligacaoId);
+  if (achado &amp;&amp; achado.hash === hash) {
+    try { return { ok: true, analise: JSON.parse(achado.analise), longa: achado.longa, reaproveitada: true }; } catch (err) {}
+  }
+  var props = PropertiesService.getScriptProperties();
+  if (tipo === "antiga" &amp;&amp; antigasHoje_(props) &gt;= LIMITE_ANTIGAS_DIA) return { ok: false, erro: "limite_antigas" };
   var mascarado = mascarar_(b.transcricao);
   var curto = encurtar_(mascarado, MAX_TRANSCRICAO);
   var r = chamarGroq_(cfg, b.sistema, usuarioIA_(b.resultado, curto.texto, curto.longa), b.esquema);
@@ -597,6 +652,10 @@ function analisar_(b) {
     r = chamarGroq_(cfg, b.sistema, usuarioIA_(b.resultado, curto.texto, curto.longa), b.esquema);
   }
   if (!r.ok) return r;
+  var linha = [b.ligacaoId, hash, b.resultado, new Date().toISOString(), JSON.stringify(r.json), curto.longa];
+  if (achado) sh.getRange(achado.linha, 1, 1, linha.length).setValues([linha]);
+  else sh.appendRow(linha);
+  if (tipo === "antiga") somarAntiga_(props);
   return { ok: true, analise: r.json, longa: curto.longa, reaproveitada: false };
 }
 /* ==== Análise por IA (Groq) — fim ==== */</pre>
