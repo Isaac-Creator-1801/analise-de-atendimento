@@ -1440,7 +1440,7 @@ function excluirLigacao(b) {
       if(getWhisperChoice() === "auto") t += ", escolhido automaticamente — " + (mem ? "o navegador informa cerca de " + String(mem).replace(".", ",") + " GB de memória" : "o navegador não informa a memória do aparelho");
       t += ".";
       if(whisperLast) t += " Última transcrição: " + (whisperLast.error ? "falhou (" + whisperLast.error + ")" : "concluída") + " em " + Math.max(1, Math.round(whisperLast.ms / 1000)) + " s, com o modelo " + WHISPER_MODELS[whisperLast.quality].label + ".";
-      if(typeof APP_VERSION === "string") t += " Versão do site: " + APP_VERSION + ".";
+      if(typeof APP_VERSION === "string") t += " " + appVersionLabel() + " do site.";
       return t;
     }
     /* Decodifica o áudio gravado e converte para 16 kHz mono (formato do Whisper) */
@@ -2418,12 +2418,13 @@ function excluirLigacao(b) {
        tempos em tempos, e quando a aba volta a aparecer, se há versão mais
        nova; se há, mostra um aviso com o botão "Atualizar agora". Nunca
        recarrega sozinho: perderia uma gravação ou um formulário ainda não
-       salvo. Ao publicar uma versão nova, troque o número abaixo
-       (ano-mês-dia.n): é ele que faz o aviso aparecer em quem está com a
-       aba aberta. */
-    var APP_VERSION = "2026-12-10.2";
+       salvo. Ao publicar uma versão nova, some 1 ao número abaixo
+       (1, 2, 3...): é ele que faz o aviso aparecer em quem está com a aba
+       aberta, e aparece no rodapé e em Configurações como "Versão N". */
+    var APP_VERSION = "1";
     var UPDATE_CHECK_MS = 10 * 60 * 1000, updateLastCheck = 0;
     function parseAppVersion(html){ var m = /var APP_VERSION = "(\d[^"]*)"/.exec(html || ""); return m ? m[1] : null; }
+    function appVersionLabel(){ return "Versão " + APP_VERSION; }
     function checkForUpdate(){
       if(typeof fetch !== "function" || !/^https?:$/.test(location.protocol)) return Promise.resolve(null);
       updateLastCheck = Date.now();
@@ -2453,7 +2454,7 @@ function excluirLigacao(b) {
     renderAll();
     syncFromGoogle();
     if(!gasOn()) autoCheckSavedCalls();
-    $("appVersionLine").textContent = "Versão do site: " + APP_VERSION;
+    $("appVersionLine").textContent = appVersionLabel();
     setTimeout(checkForUpdate, 20000);
     </script>
   </body>
