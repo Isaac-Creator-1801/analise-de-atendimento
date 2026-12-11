@@ -102,10 +102,17 @@
         padding:12px 14px; min-height:64px; margin-top:14px; white-space:pre-wrap; font-size:.95rem; }
       .rec-controls{ display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:16px; }
       .rec-controls .btn{ flex:1 1 110px; max-width:190px; }
+      /* sem esta regra o display do .btn vence o atributo hidden e o botão
+         escondido continua aparecendo */
+      .btn[hidden]{ display:none; }
       .transcribe-status{ border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:12px 0 2px;
         background:var(--surface2); font-size:.93rem; text-align:left; }
       .transcribe-status.error{ background:var(--bad-soft); border-color:transparent; }
       .transcribe-status.done{ background:var(--good-soft); border-color:transparent; }
+      .update-bar{ display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; border:1px solid var(--accent); background:var(--accent-soft); color:var(--ink); border-radius:12px; padding:12px 15px; margin:14px 0 0; font-size:.95rem; line-height:1.45; }
+      .update-bar[hidden]{ display:none; }
+      .update-bar span{ flex:1 1 240px; }
+      .app-version{ text-align:center; color:var(--muted); font-size:.78rem; margin:22px 0 8px; }
       .short-warn,.local-warn{ border:1px solid var(--warn); background:var(--warn-soft); color:var(--ink); border-radius:12px; padding:13px 15px; margin:0 0 14px; font-size:.95rem; line-height:1.5; }
       .ts-bar{ height:8px; border-radius:99px; background:var(--surface); border:1px solid var(--line); overflow:hidden; margin-top:9px; }
       .ts-bar i{ display:block; height:100%; width:0; background:var(--accent); border-radius:99px; transition:width .25s; }
@@ -214,6 +221,10 @@
     </header>
 
     <div class="wrap">
+      <div class="update-bar" id="updateBar" role="status" hidden>
+        <span>🔄 Saiu uma versão nova do site, com correções. Atualize para usar.</span>
+        <button type="button" class="btn primary" id="btnUpdateNow">Atualizar agora</button>
+      </div>
       <main>
         <!-- ============ GRAVAR ============ -->
         <section class="view active" id="view-gravar">
@@ -477,12 +488,13 @@ function excluirLigacao(b) {
 
           <div class="card">
             <h3>Qualidade da transcrição</h3>
-            <p class="hint" style="margin-top:0">Escolha o modelo que transcreve o áudio das ligações aqui no aparelho. Os modelos maiores entendem o português bem melhor, mas baixam mais dados na primeira vez — depois ficam guardados no aparelho e não baixam de novo. A escolha fica salva neste aparelho e vale tanto para a transcrição ao parar de gravar quanto para o botão “Transcrever agora” das ligações já salvas.</p>
+            <p class="hint" style="margin-top:0">Escolha o modelo que transcreve o áudio das ligações aqui no aparelho. Os modelos maiores entendem o português melhor, mas usam muito mais memória: o “Mais precisa” passou de 5 GB numa ligação de 3 minutos e trava notebooks comuns (a tela congela e o Chrome mostra “Página sem resposta”). Na opção “Automática”, o site usa a “Equilibrada” e passa para a “Rápida” em aparelhos com pouca memória. Na primeira vez o modelo é baixado da internet; depois fica guardado no aparelho. A escolha fica salva neste aparelho e vale tanto para a transcrição ao parar de gravar quanto para o botão “Transcrever agora” das ligações já salvas.</p>
             <label class="f" for="cfgQuality">Modelo de transcrição</label>
             <select id="cfgQuality">
-              <option value="rapida">Rápida — menos precisa (whisper-tiny)</option>
+              <option value="auto">Automática — recomendada (escolhe pela memória do aparelho)</option>
+              <option value="rapida">Rápida — menos precisa, usa pouca memória (whisper-tiny)</option>
               <option value="equilibrada">Equilibrada (whisper-base)</option>
-              <option value="precisa">Mais precisa — recomendada (whisper-small)</option>
+              <option value="precisa">Mais precisa — pesada: só em computador com muita memória livre (whisper-small)</option>
             </select>
             <p class="hint" id="qualityStatus"></p>
           </div>
@@ -504,6 +516,7 @@ function excluirLigacao(b) {
           </div>
         </section>
       </main>
+      <p class="app-version" id="appVersionLine"></p>
     </div>
 
     <!-- ============ DETALHE DA LIGAÇÃO ============ -->
@@ -1033,7 +1046,7 @@ function excluirLigacao(b) {
     var recState = "idle"; /* idle | recording | paused */
     var recElapsedMs = 0, recSegStart = 0, recTimerInt = null;
     var draftAutoText = ""; /* último texto colocado no campo pela automação */
-    var whisperBusy = false, whisperText = "";
+    var whisperText = "";
     /* Cada ligação no formulário de gravação é um rascunho com número
        próprio (draftSeq). A transcrição do áudio guarda o número do
        rascunho que a começou. Como a tela não trava mais durante a
@@ -1041,7 +1054,6 @@ function excluirLigacao(b) {
        vai para a ligação salva (draftSavedCalls), nunca para o formulário,
        que já é de outra ligação. Rascunho descartado: o texto é ignorado. */
     var draftSeq = 0, draftTranscribingSeq = -1, draftSavedCalls = {};
-    var tsSink = null; /* destino do progresso do Whisper: formulário de gravação (padrão) ou detalhe da ligação */
 
     function recElapsedNow(){ return recElapsedMs + (recState === "recording" ? (Date.now() - recSegStart) : 0); }
     function setRecUI(){
@@ -1152,8 +1164,8 @@ function excluirLigacao(b) {
        fazia TODAS as fontes falharem, em qualquer navegador. A forma
        documentada de usar o Transformers.js no navegador é importá-lo
        como módulo; aqui isso é feito sob demanda com import() dinâmico
-       a partir do script clássico da página, tentando várias CDNs em
-       sequência (jsdelivr → unpkg → espelhos do jsdelivr), porque num
+       dentro do worker de transcrição (mais abaixo), tentando várias CDNs
+       em sequência (jsdelivr → unpkg → espelhos do jsdelivr), porque num
        visualizador embutido uma fonte pode ser bloqueada. Cada tentativa
        aparece na tela, e tocar de novo em "Transcrever agora" ou em
        "Usar a transcrição automática" repete as tentativas. */
@@ -1164,100 +1176,64 @@ function excluirLigacao(b) {
       { nome: "espelho Gcore do jsdelivr", url: "https://gcore.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js", wasm: "https://gcore.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/" }
     ];
     var LIB_FAIL_MSG = "A transcrição automática não conseguiu carregar neste aparelho: a biblioteca foi tentada em " + TF_SOURCES.length + " fontes diferentes (jsdelivr, unpkg e espelhos) e nenhuma respondeu — confira a internet do aparelho e tente de novo. Se o site estiver aberto dentro de outro aplicativo (um visualizador embutido), abra este mesmo endereço direto no Safari ou no Chrome do celular, onde o carregamento é livre. Enquanto isso, a ligação não se perde: digite ou cole a transcrição no campo abaixo e salve normalmente.";
-    var tfLoadedFrom = null, tfLoadPromise = null, tfModule = null;
-    function whisperStatus(kind, msg, pct){ var sink = tsSink || tsShow; sink(kind, msg, pct); }
-    /* Importa a biblioteca como módulo ES a partir da URL da fonte.
-       O import() dinâmico é a única forma de carregar esse arquivo:
-       ele não é um script clássico e não expõe variável global. */
-    function importModule(url){
-      return import(url);
-    }
-    function loadModuleFrom(src){
-      return new Promise(function(resolve, reject){
-        var done = false;
-        var timer = setTimeout(function(){ if(done) return; done = true; reject(new Error("tempo esgotado")); }, 45000);
-        importModule(src.url).then(function(mod){
-          if(done) return; done = true; clearTimeout(timer);
-          if(mod && typeof mod.pipeline === "function"){ tfLoadedFrom = src; tfModule = mod; resolve(mod); }
-          else reject(new Error("a biblioteca carregou sem ficar disponível"));
-        }, function(){
-          if(done) return; done = true; clearTimeout(timer);
-          reject(new Error("a fonte não respondeu"));
-        });
-      });
-    }
-    function ensureTransformers(){
-      if(tfModule && typeof tfModule.pipeline === "function") return Promise.resolve(tfModule);
-      if(tfLoadPromise) return tfLoadPromise;
-      var chain = Promise.reject(new Error("início das tentativas"));
-      TF_SOURCES.forEach(function(src, i){
-        chain = chain.catch(function(){
-          whisperStatus("busy", "Carregando a biblioteca de transcrição — tentativa " + (i + 1) + " de " + TF_SOURCES.length + " (" + src.nome + ")…");
-          return loadModuleFrom(src);
-        });
-      });
-      tfLoadPromise = chain.then(function(T){ return T; }, function(){
-        tfLoadPromise = null;
-        var e = new Error("nenhuma fonte da biblioteca de transcrição respondeu");
-        e.libFailed = true;
-        throw e;
-      });
-      return tfLoadPromise;
-    }
+    var tfLoadedFrom = null;
     /* -------- qualidade da transcrição (modelo do Whisper) --------
        Escolha salva neste aparelho (localStorage), na aba Configurações.
-       "Mais precisa" (whisper-small) é o padrão: entende o português bem
-       melhor que o whisper-tiny, que errava palavras simples. Trocar a
-       qualidade descarta o pipeline já carregado, para a próxima
-       transcrição baixar e usar o modelo novo. Vale para os dois usos:
-       transcrever ao parar de gravar e o botão "Transcrever agora". */
+       Vale para os dois usos: transcrever ao parar de gravar e o botão
+       "Transcrever agora". O whisper-tiny ("Rápida") erra palavras simples
+       do português; os modelos maiores entendem bem melhor, mas usam muito
+       mais memória. Medido em 10/12 numa cópia de teste (computador com
+       24 GB de memória), memória a mais na aba durante a transcrição: "Mais precisa"
+       (whisper-small) +4,1 GB com 18 s de áudio e +5,5 GB com 3 minutos;
+       "Equilibrada" (whisper-base) +1,6 GB com 18 s e +1,8 GB com 3 minutos;
+       "Rápida" +0,9 GB com 18 s. Num notebook
+       comum isso esgota a memória bem na hora em que a gravação para (a
+       transcrição começa sozinha nesse momento): a tela congela e o Chrome
+       mostra "Página sem resposta" (Aguardar / Sair) ou derruba a aba
+       (Recarregar). Era o travamento que o Gabriel relatou com a "Mais
+       precisa", que era o padrão. Agora o padrão é "Automática": aparelho
+       com até 4 GB de memória (pelo que o navegador informa em
+       navigator.deviceMemory) usa a "Rápida"; os outros, e o navegador que
+       não informa, usam a "Equilibrada". A "Mais precisa" só por escolha
+       manual. A escolha salva pela versão anterior (chave _v1) é ignorada
+       de propósito: lá a "Mais precisa" vinha marcada como recomendada
+       para todos. */
     var WHISPER_MODELS = {
       rapida:      { id: "Xenova/whisper-tiny",  label: "Rápida" },
       equilibrada: { id: "Xenova/whisper-base",  label: "Equilibrada" },
       precisa:     { id: "Xenova/whisper-small", label: "Mais precisa" }
     };
-    var LS_QUALITY = "aa_whisper_quality_v1";
-    function getWhisperQuality(){
-      var q = "precisa";
-      try { var saved = localStorage.getItem(LS_QUALITY); if(saved && WHISPER_MODELS[saved]) q = saved; } catch(e){}
-      return q;
+    var LS_QUALITY = "aa_whisper_quality_v2";
+    function isWhisperQuality(q){ return typeof q === "string" && Object.prototype.hasOwnProperty.call(WHISPER_MODELS, q); }
+    /* o que está escolhido em Configurações: "auto" ou uma das qualidades */
+    function getWhisperChoice(){
+      try { var saved = localStorage.getItem(LS_QUALITY); if(saved === "auto" || isWhisperQuality(saved)) return saved; } catch(e){}
+      return "auto";
     }
-    var whisperPipePromise = null, whisperPipeModel = null, whisperPipeViaWorker = false, whisperUsePage = false;
-    /* Mostra na tela o andamento do download do modelo (vale para a página e para o worker). */
-    function whisperProgress(p){
-        if(!whisperBusy) return;
-        var sink = tsSink || tsShow;
-        if(p && p.status === "progress" && typeof p.progress === "number")
-          sink("busy", "Baixando o modelo de transcrição… " + Math.round(p.progress) + "%. O modelo maior demora mais para baixar só nesta primeira vez — depois fica guardado no aparelho e não baixa de novo.", p.progress);
-        else if(p && (p.status === "initiate" || p.status === "download"))
-          sink("busy", "Baixando o modelo de transcrição (só na primeira vez)… O modelo maior demora mais para baixar só agora — depois fica guardado no aparelho.");
-        else if(p && p.status === "ready")
-          sink("busy", "Modelo pronto — transcrevendo o áudio…");
+    /* memória do aparelho em GB, arredondada pelo navegador (null se ele não informa) */
+    function deviceMemoryGB(){
+      try { var mem = Number(navigator.deviceMemory); return mem > 0 ? mem : null; } catch(e){ return null; }
     }
-    /* Jeito antigo: o modelo roda na própria página. Só é usado quando o
-       navegador não aceita o worker abaixo. */
-    function loadWhisperInPage(modelId){
-      return ensureTransformers().then(function(T){
-        try {
-          T.env.allowLocalModels = false; T.env.useBrowserCache = true;
-          /* Os arquivos .wasm do motor de transcrição são buscados, por padrão,
-             no jsdelivr; aponta para a mesma fonte que conseguiu carregar a
-             biblioteca, para o caso de o jsdelivr ser a fonte bloqueada. */
-          if(tfLoadedFrom && T.env.backends && T.env.backends.onnx && T.env.backends.onnx.wasm)
-            T.env.backends.onnx.wasm.wasmPaths = tfLoadedFrom.wasm;
-        } catch(e){}
-        return T.pipeline("automatic-speech-recognition", modelId, { progress_callback: whisperProgress });
-      });
-    }
+    function autoWhisperQuality(){ var mem = deviceMemoryGB(); return (mem !== null && mem <= 4) ? "rapida" : "equilibrada"; }
+    /* a qualidade usada de fato na próxima transcrição */
+    function getWhisperQuality(){ var c = getWhisperChoice(); return c === "auto" ? autoWhisperQuality() : c; }
     /* -------- transcrição em segundo plano (Web Worker) --------
        Com o Whisper rodando na própria página, a tela fica parada durante
-       toda a transcrição (minutos numa ligação longa com o modelo "Mais
-       precisa") e o Chrome mostra "Página sem resposta". Foi o que
+       toda a transcrição e o Chrome mostra "Página sem resposta". Foi o que
        aconteceu no notebook do sócio em 10/12: 18 segundos de áudio já
-       travavam a página por 4 segundos seguidos. Aqui o modelo roda num
-       worker, fora da tela, e a página continua respondendo. Se o
-       navegador não aceitar o worker, a transcrição roda na página, como
-       antes. */
+       travavam a página por 4 segundos seguidos. Aqui o modelo roda SEMPRE
+       num worker, fora da tela, e a página continua respondendo. Antes, se
+       o worker falhasse (o motivo mais comum é falta de memória), a
+       transcrição passava para a própria página — justamente o caminho que
+       trava a tela. Esse caminho foi retirado: se o worker falhar, aparece
+       um aviso claro e a ligação continua salva, com a transcrição ao vivo
+       ou digitada.
+       Uma transcrição por vez: as outras esperam na fila (antes, duas
+       ligações seguidas rodavam juntas e somavam a memória). O worker é
+       fechado 1 minuto depois da última transcrição, para devolver ao
+       aparelho a memória do modelo — fechar o worker é o único jeito, a
+       memória do motor não encolhe sozinha. Trocar a qualidade também
+       fecha o worker antes de carregar o modelo novo. */
     var WHISPER_WORKER_SRC = [
       "let T = null, pipe = null, pipeModel = null;",
       "self.onmessage = async (ev) => {",
@@ -1272,7 +1248,7 @@ function excluirLigacao(b) {
       "    } else if (m.type === 'model') {",
       "      if (!pipe || pipeModel !== m.model) {",
       "        pipe = null;",
-      "        pipe = await T.pipeline('automatic-speech-recognition', m.model, { progress_callback: (p) => self.postMessage({ type: 'progress', id: m.id, p: { status: p && p.status, progress: p && p.progress } }) });",
+      "        pipe = await T.pipeline('automatic-speech-recognition', m.model, { progress_callback: (p) => self.postMessage({ type: 'progress', id: m.id, p: { status: p && p.status, progress: p && p.progress, file: p && p.file, loaded: p && p.loaded, total: p && p.total } }) });",
       "        pipeModel = m.model;",
       "      }",
       "      self.postMessage({ type: 'ok', id: m.id });",
@@ -1283,14 +1259,19 @@ function excluirLigacao(b) {
       "  } catch (e) { self.postMessage({ type: 'error', id: m.id, message: String((e && e.message) || e) }); }",
       "};"
     ].join("\n");
+    var WHISPER_OPTIONS = { language: "portuguese", task: "transcribe", chunk_length_s: 30, stride_length_s: 5 };
+    var WHISPER_IDLE_MS = 60000; /* fecha o worker 1 minuto depois da última transcrição */
     var whisperWorker = null, whisperWorkerSeq = 0, whisperWorkerWaiting = {}, whisperWorkerLib = null;
+    var whisperWorkerModel = null, whisperWorkerModelReady = null;
+    var whisperQueue = [], whisperCurrent = null, whisperIdleTimer = null, whisperLast = null;
     function workerError(msg){ var e = new Error(msg); e.workerFailed = true; return e; }
+    function noWorkerError(msg){ var e = workerError(msg); e.noWorker = true; return e; }
     function startWhisperWorker(){
       if(whisperWorker) return whisperWorker;
-      if(typeof Worker === "undefined" || typeof Blob === "undefined" || !window.URL || !URL.createObjectURL) throw workerError("este navegador não tem worker");
+      if(typeof Worker === "undefined" || typeof Blob === "undefined" || !window.URL || !URL.createObjectURL) throw noWorkerError("este navegador não tem worker");
       var w;
       try { w = new Worker(URL.createObjectURL(new Blob([WHISPER_WORKER_SRC], { type: "text/javascript" })), { type: "module" }); }
-      catch(e){ throw workerError("o navegador recusou o worker"); }
+      catch(e){ throw noWorkerError("o navegador recusou o worker"); }
       w.onmessage = function(ev){
         var m = ev.data || {}, waiting = whisperWorkerWaiting[m.id];
         if(!waiting) return;
@@ -1300,18 +1281,20 @@ function excluirLigacao(b) {
       };
       w.onerror = function(ev){
         if(ev && ev.preventDefault) ev.preventDefault();
-        stopWhisperWorker("o worker de transcrição parou");
+        /* erro de um worker que já foi trocado não derruba o atual */
+        if(whisperWorker === w) stopWhisperWorker("o worker de transcrição parou");
       };
       whisperWorker = w;
       return w;
     }
-    /* Para o worker (erro ou falta de suporte): quem esperava recebe erro e
-       a próxima transcrição carrega o worker de novo. */
+    /* Fecha o worker e devolve a memória do modelo ao aparelho. Quem
+       esperava resposta dele recebe erro; a próxima transcrição abre um
+       worker novo. */
     function stopWhisperWorker(why){
       var waiting = whisperWorkerWaiting; whisperWorkerWaiting = {};
+      if(whisperIdleTimer){ clearTimeout(whisperIdleTimer); whisperIdleTimer = null; }
       try { if(whisperWorker) whisperWorker.terminate(); } catch(e){}
-      whisperWorker = null; whisperWorkerLib = null;
-      if(whisperPipeViaWorker){ whisperPipePromise = null; whisperPipeModel = null; whisperPipeViaWorker = false; }
+      whisperWorker = null; whisperWorkerLib = null; whisperWorkerModel = null; whisperWorkerModelReady = null;
       Object.keys(waiting).forEach(function(k){ waiting[k].reject(workerError(why)); });
     }
     function whisperWorkerCall(msg, transfer, onProgress){
@@ -1323,15 +1306,38 @@ function excluirLigacao(b) {
         catch(e){ delete whisperWorkerWaiting[id]; reject(workerError("não consegui falar com o worker")); }
       });
     }
-    /* Carrega a biblioteca dentro do worker, tentando as mesmas fontes da página. */
-    function ensureWorkerLib(){
+    /* Andamento do download do modelo, na tela de quem pediu. O modelo vem
+       em vários arquivos baixados ao mesmo tempo; a porcentagem soma os
+       arquivos grandes (antes ela pulava de um arquivo para o outro —
+       60%, 99%, 61%… — e parecia travada). */
+    function whisperProgress(p, status, acc){
+      if(!p) return;
+      if(p.status === "progress"){
+        var pct = null;
+        if(acc && p.file && p.total > 0){
+          if(p.total < 5 * 1048576) return; /* arquivos pequenos (configurações) não contam */
+          acc.files[p.file] = { loaded: Math.min(Number(p.loaded) || 0, p.total), total: p.total };
+          var loaded = 0, total = 0;
+          Object.keys(acc.files).forEach(function(k){ loaded += acc.files[k].loaded; total += acc.files[k].total; });
+          pct = loaded / total * 100;
+        } else if(typeof p.progress === "number" && isFinite(p.progress)) pct = p.progress;
+        if(pct === null) return;
+        status("busy", "Baixando o modelo de transcrição… " + Math.floor(pct) + "%. O modelo demora mais para baixar só nesta primeira vez — depois fica guardado no aparelho e não baixa de novo.", pct);
+      }
+      else if(p.status === "initiate" || p.status === "download")
+        status("busy", "Baixando o modelo de transcrição (só na primeira vez)… O modelo demora mais para baixar só agora — depois fica guardado no aparelho.");
+      else if(p.status === "ready")
+        status("busy", "Modelo pronto — transcrevendo o áudio…");
+    }
+    /* Carrega a biblioteca dentro do worker, tentando as fontes em sequência. */
+    function ensureWorkerLib(status){
       if(whisperWorkerLib) return whisperWorkerLib;
       startWhisperWorker();
       var chain = Promise.reject(new Error("início das tentativas"));
       TF_SOURCES.forEach(function(src, i){
         chain = chain.catch(function(err){
           if(err && err.workerFailed) throw err;
-          whisperStatus("busy", "Carregando a biblioteca de transcrição — tentativa " + (i + 1) + " de " + TF_SOURCES.length + " (" + src.nome + ")…");
+          status("busy", "Carregando a biblioteca de transcrição — tentativa " + (i + 1) + " de " + TF_SOURCES.length + " (" + src.nome + ")…");
           var timer;
           return Promise.race([
             whisperWorkerCall({ type: "lib", url: src.url, wasm: src.wasm }),
@@ -1339,55 +1345,103 @@ function excluirLigacao(b) {
           ]).then(function(){ clearTimeout(timer); tfLoadedFrom = src; }, function(e){ clearTimeout(timer); throw e; });
         });
       });
-      whisperWorkerLib = chain.catch(function(err){
-        whisperWorkerLib = null;
+      var p = chain.catch(function(err){
+        if(whisperWorkerLib === p) whisperWorkerLib = null;
         if(err && err.workerFailed) throw err;
         var e = new Error("nenhuma fonte da biblioteca de transcrição respondeu"); e.libFailed = true; throw e;
       });
-      return whisperWorkerLib;
+      whisperWorkerLib = p;
+      return p;
     }
-    function loadWhisperInWorker(modelId){
-      return ensureWorkerLib().then(function(){
-        return whisperWorkerCall({ type: "model", model: modelId }, null, whisperProgress);
-      }).then(function(){
-        /* mesmo formato do pipeline da biblioteca: pipe(áudio, opções) → { text } */
-        return function(audio, options){
-          return whisperWorkerCall({ type: "run", audio: audio, options: options }, [audio.buffer]).then(function(m){ return { text: m.text || "" }; });
-        };
+    /* Worker aberto, com a biblioteca e o modelo pedido carregados. Se ele
+       estiver com outro modelo (a qualidade mudou), fecha e abre outro: o
+       modelo antigo só sai da memória assim. */
+    function ensureWorkerModel(modelId, status){
+      if(whisperWorker && whisperWorkerModel && whisperWorkerModel !== modelId) stopWhisperWorker("a qualidade da transcrição mudou");
+      if(whisperWorkerModelReady && whisperWorkerModel === modelId) return whisperWorkerModelReady;
+      startWhisperWorker();
+      whisperWorkerModel = modelId;
+      var acc = { files: {} };
+      var p = ensureWorkerLib(status).then(function(){
+        return whisperWorkerCall({ type: "model", model: modelId }, null, function(pr){ whisperProgress(pr, status, acc); });
+      });
+      whisperWorkerModelReady = p;
+      p.catch(function(){ if(whisperWorkerModelReady === p){ whisperWorkerModelReady = null; whisperWorkerModel = null; } });
+      return p;
+    }
+    /* Transcreve o áudio de uma gravação (Blob) e devolve o texto. Uma
+       transcrição por vez: quem chega com outra em andamento espera na
+       fila. O andamento aparece na tela de quem pediu (onStatus). */
+    function whisperRun(blob, onStatus){
+      /* um erro ao mostrar o andamento (por exemplo, a tela da ligação já
+         fechou) não pode interromper a transcrição nem travar a fila */
+      var status = function(kind, msg, pct){ if(typeof onStatus !== "function") return; try { onStatus(kind, msg, pct); } catch(e){} };
+      if(whisperIdleTimer){ clearTimeout(whisperIdleTimer); whisperIdleTimer = null; }
+      return new Promise(function(resolve, reject){
+        if(whisperCurrent || whisperQueue.length) status("busy", "Na fila: esperando terminar a transcrição de outra ligação…");
+        whisperQueue.push({ blob: blob, status: status, resolve: resolve, reject: reject });
+        whisperNext();
       });
     }
-    function loadWhisper(){
-      var modelId = WHISPER_MODELS[getWhisperQuality()].id;
-      if(whisperPipePromise && whisperPipeModel === modelId) return whisperPipePromise;
-      /* A qualidade mudou nas Configurações: descarta o pipeline do
-         modelo antigo para carregar o modelo escolhido. */
-      whisperPipePromise = null; whisperPipeModel = modelId; whisperPipeViaWorker = false;
-      var viaPage = function(){ return loadWhisperInPage(modelId).then(function(pipe){ whisperPipeViaWorker = false; return pipe; }); };
-      var viaWorker = function(){ return loadWhisperInWorker(modelId).then(function(pipe){ whisperPipeViaWorker = true; return pipe; }); };
-      var workerNaoServe = function(err){ return !!(err && (err.workerFailed || err.libFailed)); };
-      whisperPipePromise = whisperUsePage ? viaPage() : Promise.resolve().then(viaWorker).catch(function(err){
-          if(!workerNaoServe(err)) throw err;
-          stopWhisperWorker("a transcrição passou para a página");
-          /* O navegador não aceitou o worker: usa a página, como antes,
-             pelo resto da visita. */
-          if(err.workerFailed){ whisperUsePage = true; return viaPage(); }
-          /* A biblioteca não carregou dentro do worker. Pode ser a internet
-             (caiu ou está lenta) ou um navegador antigo, que não importa
-             módulo em worker. Tenta carregar na página: se lá também não
-             carrega, é a internet — aparece o aviso de sempre e a próxima
-             transcrição volta ao worker. Se carrega, a internet está boa:
-             tenta o worker mais uma vez e só passa para a página se ele
-             falhar de novo (aí era o navegador). Assim uma queda rápida de
-             internet não faz a tela voltar a travar. */
-          return ensureTransformers().then(function(){
-            return viaWorker().catch(function(err2){
-              if(!workerNaoServe(err2)) throw err2;
-              whisperUsePage = true; stopWhisperWorker("a transcrição passou para a página"); return viaPage();
-            });
-          });
+    function whisperNext(){
+      if(whisperCurrent) return;
+      var job = whisperQueue.shift();
+      if(!job){
+        /* fila vazia: fecha o worker daqui a 1 minuto para devolver a memória */
+        if(whisperWorker && !whisperIdleTimer) whisperIdleTimer = setTimeout(function(){
+          whisperIdleTimer = null;
+          if(!whisperCurrent && !whisperQueue.length) stopWhisperWorker("worker fechado depois de 1 minuto parado");
+        }, WHISPER_IDLE_MS);
+        return;
+      }
+      whisperCurrent = job;
+      var quality = getWhisperQuality(), modelId = WHISPER_MODELS[quality].id, t0 = Date.now();
+      var blob = job.blob; job.blob = null;
+      job.status("busy", "Preparando a transcrição do áudio…");
+      Promise.resolve().then(function(){ return blobToFloat32(blob); }).then(function(audio){
+        blob = null;
+        return ensureWorkerModel(modelId, job.status).then(function(){
+          job.status("busy", "Transcrevendo o áudio… Dá para continuar usando o site enquanto isso.");
+          return whisperWorkerCall({ type: "run", audio: audio, options: WHISPER_OPTIONS }, audio && audio.buffer ? [audio.buffer] : []);
         });
-      whisperPipePromise.catch(function(){ whisperPipePromise = null; whisperPipeModel = null; whisperPipeViaWorker = false; });
-      return whisperPipePromise;
+      }).then(function(m){
+        whisperDone(job, null, ((m && m.text) || "").trim(), quality, t0);
+      }, function(err){
+        whisperDone(job, err || new Error("erro desconhecido na transcrição"), "", quality, t0);
+      });
+    }
+    function whisperDone(job, err, text, quality, t0){
+      whisperCurrent = null;
+      whisperLast = { quality: quality, ms: Date.now() - t0, error: err ? String(err.message || err) : "" };
+      /* depois de um erro, a próxima recomeça do zero: worker novo, memória limpa */
+      if(err && !err.decodeFailed) stopWhisperWorker("a transcrição anterior falhou");
+      try { var qs = $("qualityStatus"); if(qs) qs.textContent = whisperDiagText(); } catch(e){}
+      if(err) job.reject(err); else job.resolve(text);
+      whisperNext();
+    }
+    /* Mensagem clara quando o worker não serve: falta de memória (o mais
+       comum) ou navegador sem suporte. Devolve null para os outros erros,
+       que seguem com a mensagem de sempre. */
+    function whisperFailMsg(err){
+      if(!err) return null;
+      if(err.noWorker) return "Este navegador não consegue fazer a transcrição automática (ela precisa do Chrome ou do Edge atualizados).";
+      if(err.workerFailed || /alloc|out of memory|memory|mem[óo]ria|\boom\b/i.test(String(err.message || ""))){
+        /* o modelo da transcrição que falhou (a qualidade pode ter mudado depois) */
+        var q = whisperLast && isWhisperQuality(whisperLast.quality) ? whisperLast.quality : getWhisperQuality();
+        return "A transcrição automática parou — o mais provável é falta de memória livre neste aparelho para o modelo “" + WHISPER_MODELS[q].label + "”. " +
+          (q === "rapida" ? "Feche outras abas e programas e tente de novo." : "Feche outras abas e programas, ou escolha a qualidade “Rápida” em Configurações.");
+      }
+      return null;
+    }
+    /* Resumo para a aba Configurações (dá para mandar print se algo der errado). */
+    function whisperDiagText(){
+      var m = WHISPER_MODELS[getWhisperQuality()], mem = deviceMemoryGB();
+      var t = "Modelo em uso neste aparelho: " + m.label + " (" + m.id.replace("Xenova/", "") + ")";
+      if(getWhisperChoice() === "auto") t += ", escolhido automaticamente — " + (mem ? "o navegador informa cerca de " + String(mem).replace(".", ",") + " GB de memória" : "o navegador não informa a memória do aparelho");
+      t += ".";
+      if(whisperLast) t += " Última transcrição: " + (whisperLast.error ? "falhou (" + whisperLast.error + ")" : "concluída") + " em " + Math.max(1, Math.round(whisperLast.ms / 1000)) + " s, com o modelo " + WHISPER_MODELS[whisperLast.quality].label + ".";
+      if(typeof APP_VERSION === "string") t += " Versão do site: " + APP_VERSION + ".";
+      return t;
     }
     /* Decodifica o áudio gravado e converte para 16 kHz mono (formato do Whisper) */
     function blobToFloat32(blob){
@@ -1418,18 +1472,13 @@ function excluirLigacao(b) {
     function transcribeAudio(blob){
       var myDraft = draftSeq;
       whisperText = ""; $("btnUseWhisper").hidden = true;
-      whisperBusy = true; draftTranscribingSeq = myDraft;
-      tsShow("busy", "Preparando a transcrição do áudio gravado…");
-      loadWhisper()
-        .then(function(pipe){
-          if(myDraft === draftSeq) tsShow("busy", "Transcrevendo o áudio da ligação…");
-          return blobToFloat32(blob).then(function(audio){
-            return pipe(audio, { language: "portuguese", task: "transcribe", chunk_length_s: 30, stride_length_s: 5 });
-          });
-        })
-        .then(function(out){
-          whisperBusy = false; if(draftTranscribingSeq === myDraft) draftTranscribingSeq = -1;
-          var text = ((out && out.text) || "").trim();
+      draftTranscribingSeq = myDraft;
+      /* o andamento só aparece no formulário enquanto ele ainda é desta ligação */
+      var status = function(kind, msg, pct){ if(myDraft === draftSeq) tsShow(kind, msg, pct); };
+      status("busy", "Preparando a transcrição do áudio gravado…");
+      whisperRun(blob, status)
+        .then(function(text){
+          if(draftTranscribingSeq === myDraft) draftTranscribingSeq = -1;
           /* o rascunho já saiu do formulário (salvo, descartado ou outra gravação) */
           if(myDraft !== draftSeq){ lateDraftTranscript(myDraft, text, null); return; }
           whisperText = text;
@@ -1448,13 +1497,18 @@ function excluirLigacao(b) {
           }
         })
         .catch(function(err){
-          whisperBusy = false; if(draftTranscribingSeq === myDraft) draftTranscribingSeq = -1;
+          if(draftTranscribingSeq === myDraft) draftTranscribingSeq = -1;
           if(myDraft !== draftSeq){ lateDraftTranscript(myDraft, "", err || new Error("erro desconhecido")); return; }
+          var fail = whisperFailMsg(err);
           if(err && err.libFailed){
             tsShow("error", LIB_FAIL_MSG + " Se houver transcrição ao vivo, ela já está no campo. Para tentar carregar a biblioteca de novo, toque em “Usar a transcrição automática”.");
             $("btnUseWhisper").hidden = false;
           } else if(err && err.decodeFailed){
             tsShow("error", err.message);
+          } else if(fail){
+            var retry = !(err && err.noWorker);
+            tsShow("error", fail + (retry ? " Para tentar de novo, toque em “Usar a transcrição automática”." : "") + " A ligação não se perde: se houver transcrição ao vivo, ela já está no campo — dá para salvar e analisar mesmo assim.");
+            $("btnUseWhisper").hidden = !retry;
           } else {
             tsShow("error", "A transcrição automática falhou neste aparelho (" + (err && err.message ? err.message : "erro desconhecido") + "). Digite ou cole a transcrição no campo abaixo — dá para salvar e analisar do mesmo jeito.");
           }
@@ -1550,7 +1604,9 @@ function excluirLigacao(b) {
       }
       /* Sem texto pronto (a biblioteca não carregou na tentativa anterior):
          tocar aqui tenta carregar a biblioteca de novo, em todas as fontes,
-         e transcreve o áudio que está aguardando. */
+         e transcreve o áudio que está aguardando. Com a transcrição deste
+         áudio ainda em andamento, não começa outra igual. */
+      if(draftTranscribingSeq === draftSeq){ toast("A transcrição deste áudio ainda está em andamento — aguarde."); return; }
       if(pendingBlob) transcribeAudio(pendingBlob);
     });
     /* ---------------- envio de vários arquivos ----------------
@@ -1658,20 +1714,7 @@ function excluirLigacao(b) {
       else { bar.hidden = true; bar.classList.remove("indet"); }
     }
     function transcribeBlobToText(blob, statusFn){
-      whisperBusy = true; tsSink = statusFn;
-      statusFn("busy", "Preparando a transcrição do áudio…");
-      return loadWhisper().then(function(pipe){
-        statusFn("busy", "Transcrevendo o áudio…");
-        return blobToFloat32(blob).then(function(audio){
-          return pipe(audio, { language: "portuguese", task: "transcribe", chunk_length_s: 30, stride_length_s: 5 });
-        });
-      }).then(function(out){
-        whisperBusy = false; tsSink = null;
-        return ((out && out.text) || "").trim();
-      }).catch(function(err){
-        whisperBusy = false; tsSink = null;
-        throw err;
-      });
+      return whisperRun(blob, statusFn);
     }
     function createBatchCard(item){
       var container = $("batchContainer");
@@ -1773,6 +1816,8 @@ function excluirLigacao(b) {
                 batchStatusShow(item.id, "error", LIB_FAIL_MSG);
               } else if(err && err.decodeFailed){
                 batchStatusShow(item.id, "error", err.message);
+              } else if(whisperFailMsg(err)){
+                batchStatusShow(item.id, "error", whisperFailMsg(err) + " Digite ou cole a transcrição no campo abaixo — dá para salvar e analisar mesmo assim.");
               } else {
                 batchStatusShow(item.id, "error", "A transcrição automática falhou neste arquivo (" + (err && err.message ? err.message : "erro desconhecido") + "). Digite ou cole a transcrição no campo abaixo.");
               }
@@ -2052,20 +2097,11 @@ function excluirLigacao(b) {
     function transcribeForCall(c){
       var btn = $("btnTranscribeNow");
       if(btn) btn.disabled = true;
-      whisperBusy = true; tsSink = dTsShow;
       dTsShow("busy", "Buscando o áudio desta ligação…");
       getCallAudioBlob(c).then(function(blob){
         if(!blob) throw new Error("o áudio desta ligação não está salvo neste aparelho e não há cópia acessível no Google Drive");
-        dTsShow("busy", "Preparando a transcrição do áudio…");
-        return loadWhisper().then(function(pipe){
-          dTsShow("busy", "Transcrevendo o áudio da ligação…");
-          return blobToFloat32(blob).then(function(audio){
-            return pipe(audio, { language: "portuguese", task: "transcribe", chunk_length_s: 30, stride_length_s: 5 });
-          });
-        });
-      }).then(function(out){
-        whisperBusy = false; tsSink = null;
-        var text = ((out && out.text) || "").trim();
+        return whisperRun(blob, dTsShow);
+      }).then(function(text){
         if(!text){
           dTsShow("error", "A transcrição automática não reconheceu fala neste áudio (confira se a ligação foi gravada com o viva-voz ligado e perto do microfone). Digite ou cole a transcrição no campo abaixo e toque em Salvar transcrição.");
           if(btn) btn.disabled = false;
@@ -2073,11 +2109,13 @@ function excluirLigacao(b) {
         }
         saveTranscriptForCall(c, text);
       }).catch(function(err){
-        whisperBusy = false; tsSink = null;
+        var fail = whisperFailMsg(err);
         if(err && err.libFailed){
           dTsShow("error", LIB_FAIL_MSG + " Toque em “Transcrever agora” para tentar de novo, ou digite/cole a transcrição no campo abaixo e toque em Salvar transcrição.");
         } else if(err && err.decodeFailed){
           dTsShow("error", err.message);
+        } else if(fail){
+          dTsShow("error", fail + (err && err.noWorker ? "" : " Para tentar de novo, toque em “Transcrever agora”.") + " O áudio continua salvo — se preferir, digite ou cole a transcrição no campo abaixo e toque em Salvar transcrição.");
         } else {
           dTsShow("error", "A transcrição automática falhou: " + (err && err.message ? err.message : "erro desconhecido") + ". O áudio continua salvo — digite ou cole a transcrição no campo abaixo e toque em Salvar transcrição.");
         }
@@ -2315,17 +2353,19 @@ function excluirLigacao(b) {
         : "Modo local: os dados ficam só neste navegador. Preencha a URL do Web App e os IDs acima para compartilhar com o Gabriel.";
       $("paramList").innerHTML = PARAMS.map(function(p){ return '<div class="score-row" style="grid-template-columns:1fr"><span class="pname">' + p.name + '</span><span class="hint">' + p.desc + "</span></div>"; }).join("");
       var qSel = $("cfgQuality");
-      if(qSel) qSel.value = getWhisperQuality();
+      if(qSel) qSel.value = getWhisperChoice();
       var qs = $("qualityStatus");
-      if(qs) qs.textContent = "Modelo em uso neste aparelho: " + WHISPER_MODELS[getWhisperQuality()].label + " (" + WHISPER_MODELS[getWhisperQuality()].id.replace("Xenova/", "") + ").";
+      if(qs) qs.textContent = whisperDiagText();
     }
     $("cfgQuality").addEventListener("change", function(){
-      var q = WHISPER_MODELS[this.value] ? this.value : "precisa";
+      var q = (this.value === "auto" || isWhisperQuality(this.value)) ? this.value : "auto";
       try { localStorage.setItem(LS_QUALITY, q); } catch(e){}
-      /* Descarta o pipeline carregado: a próxima transcrição usa o modelo novo. */
-      whisperPipePromise = null; whisperPipeModel = null;
+      /* Sem transcrição em andamento, fecha já o worker para devolver a
+         memória do modelo antigo; com uma em andamento, a próxima faz a troca. */
+      if(!whisperCurrent && !whisperQueue.length) stopWhisperWorker("a qualidade da transcrição mudou");
       renderConfig();
-      toast("Qualidade da transcrição: " + WHISPER_MODELS[q].label + " — vale a partir da próxima transcrição.");
+      var used = WHISPER_MODELS[getWhisperQuality()].label;
+      toast("Qualidade da transcrição: " + (q === "auto" ? "Automática (" + used + ")" : used) + " — vale a partir da próxima transcrição.");
     });
     $("btnSaveCfg").addEventListener("click", function(){
       var gasUrl = $("cfgGasUrl").value.trim(), driveFolderId = $("cfgDriveId").value.trim(), sheetId = $("cfgSheetId").value.trim();
@@ -2370,12 +2410,51 @@ function excluirLigacao(b) {
     $("dPassword").addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); confirmDeleteCall(); } });
     $("dPassword").addEventListener("input", function(){ $("deleteError").hidden = true; });
 
+    /* -------- versão do site --------
+       Aparece no rodapé e em Configurações, para conferir se o navegador
+       já está com a versão nova. Uma aba que fica aberta o dia todo segue
+       com a versão de quando foi aberta (e o GitHub Pages deixa a página
+       guardada no navegador por até 10 minutos). Por isso o site confere de
+       tempos em tempos, e quando a aba volta a aparecer, se há versão mais
+       nova; se há, mostra um aviso com o botão "Atualizar agora". Nunca
+       recarrega sozinho: perderia uma gravação ou um formulário ainda não
+       salvo. Ao publicar uma versão nova, troque o número abaixo
+       (ano-mês-dia.n): é ele que faz o aviso aparecer em quem está com a
+       aba aberta. */
+    var APP_VERSION = "2026-12-10.2";
+    var UPDATE_CHECK_MS = 10 * 60 * 1000, updateLastCheck = 0;
+    function parseAppVersion(html){ var m = /var APP_VERSION = "(\d[^"]*)"/.exec(html || ""); return m ? m[1] : null; }
+    function checkForUpdate(){
+      if(typeof fetch !== "function" || !/^https?:$/.test(location.protocol)) return Promise.resolve(null);
+      updateLastCheck = Date.now();
+      return fetch(location.pathname + "?versao=" + Date.now(), { cache: "no-store" })
+        .then(function(r){ return r.ok ? r.text() : ""; })
+        .then(function(html){
+          var v = parseAppVersion(html);
+          if(v && v !== APP_VERSION) $("updateBar").hidden = false;
+          return v;
+        })
+        .catch(function(){ return null; });
+    }
+    $("btnUpdateNow").addEventListener("click", function(){
+      if(recState !== "idle"){ toast("Termine a gravação antes de atualizar — a ligação em andamento seria perdida."); return; }
+      var pendente = !!pendingBlob || !!$("fTranscript").value.trim() || !!whisperCurrent || whisperQueue.length > 0;
+      if(pendente && !confirm("Há uma ligação no formulário ou uma transcrição em andamento que ainda não foi salva. Atualizar agora perde isso. Atualizar mesmo assim?")) return;
+      location.reload();
+    });
+    document.addEventListener("visibilitychange", function(){
+      if(document.visibilityState === "visible" && Date.now() - updateLastCheck > 2 * 60 * 1000) checkForUpdate();
+    });
+    setInterval(checkForUpdate, UPDATE_CHECK_MS);
+
     /* ---------------- boot ---------------- */
     function renderAll(){ fillFilters(); renderList(); renderDashboard(); renderLearn(); renderConfig(); refreshSyncBadge(); }
     stampDraftDate();
     renderAll();
     syncFromGoogle();
     if(!gasOn()) autoCheckSavedCalls();
+    $("appVersionLine").textContent = "Versão do site: " + APP_VERSION;
+    setTimeout(checkForUpdate, 20000);
     </script>
   </body>
 </html>
