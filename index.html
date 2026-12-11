@@ -508,6 +508,25 @@ function texto_(v, min, max) { return typeof v === "string" &amp;&amp; v.length 
 function objeto_(v) { return !!v &amp;&amp; typeof v === "object" &amp;&amp; !Array.isArray(v); }
 function tem_(obj, k) { return typeof k === "string" &amp;&amp; Object.prototype.hasOwnProperty.call(obj, k); }
 
+/* Esconde números longos antes de mandar o texto à Groq: CPF,
+   telefone, CEP e cartão, com algarismos (8 ou mais, com espaço,
+   ponto, hífen ou parênteses entre eles) ou ditados por extenso
+   (7 ou mais números seguidos). Datas com barra e preços ficam. */
+var NUM_PALAVRA_ = "(?:zero|uma?|duas|dois|tr[eê]s|quatro|cinco|seis|meia|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos|mil|\\d+)";
+var RE_ALGARISMOS_ = /\(?\d(?:[\s.\-()]*\d){7,}/g;
+var RE_EXTENSO_ = new RegExp("\\b" + NUM_PALAVRA_ + "\\b(?:[\\s,.;\\-]+(?:e\\s+)?" + NUM_PALAVRA_ + "\\b){6,}", "gi");
+function mascarar_(s) {
+  if (typeof s !== "string") return "";
+  return s.replace(RE_ALGARISMOS_, "[número oculto]").replace(RE_EXTENSO_, "[número oculto]");
+}
+
+/* Ligação longa demais: manda o início e o fim. */
+function encurtar_(s, max) {
+  if (s.length &lt;= max) return { texto: s, longa: false };
+  var ini = Math.floor(max * 0.6), fim = max - ini;
+  return { texto: s.slice(0, ini) + "\n[... trecho do meio omitido ...]\n" + s.slice(s.length - fim), longa: true };
+}
+
 /* Analisa uma ligação. Pedido: chave, ligacaoId, tipo ("nova" ou
    "antiga"), resultado, transcricao, sistema, esquema, versao. */
 function analisar_(b) {
