@@ -2641,8 +2641,8 @@ function testarIA() {
       var bestParams = {};
       best.forEach(function(c){ PARAMS.forEach(function(p){ if((c.scores[p.key] || 0) >= 7) bestParams[p.name] = (bestParams[p.name] || 0) + 1; }); });
       var bestList = Object.keys(bestParams).sort(function(a, b){ return bestParams[b] - bestParams[a]; }).slice(0, 4);
-      box.innerHTML =
-        '<div class="card"><h3>📉 Parâmetros mais fracos (média de todas as ligações)</h3>'
+      box.innerHTML = iaRelatorioTela()
+        + '<div class="card"><h3>📉 Parâmetros mais fracos (média de todas as ligações)</h3>'
         + paramAvg.slice(0, 3).map(function(x){ return '<div class="score-row"><span class="pname">' + x.p.name + '</span><span class="bar"><i class="' + (x.avg >= 7 ? "" : (x.avg >= 5 ? "mid" : "low")) + '" style="width:' + Math.max(4, x.avg * 10) + '%"></i></span><span class="pval">' + x.avg.toFixed(1).replace(".", ",") + "</span></div>"; }).join("")
         + '<p class="hint">Treino da semana: focar em <strong>' + paramAvg[0].p.name + "</strong> — " + paramAvg[0].p.desc + "</p></div>"
         + '<div class="card"><h3>🗣️ Objeções mais frequentes</h3>' + (objSorted.length ? "<ul class='tight'>" + objSorted.map(function(k){ return "<li><strong>" + esc(k) + "</strong> — apareceu em " + objCount[k] + " ligação(ões). Roteiro de resposta na análise de cada ligação.</li>"; }).join("") + "</ul>" : '<p class="hint">Nenhuma objeção registrada ainda.</p>') + "</div>"
@@ -2809,7 +2809,7 @@ function testarIA() {
        ligação esperando e nada está agendado nem em andamento. */
     function iaAvisar(){
       if(iaEstado.rodando || iaEstado.timer || iaEstado.parada || !iaConfigurada()) return;
-      if(iaProxima(iaAgora())) iaAgendar(2000);
+      if(iaProxima(iaAgora())) iaAgendar(2000); else iaTalvezRelatorio();
     }
     /* POST ao Apps Script; devolve o JSON ou null (sem rede, resposta que
        não é JSON ou mais de `ms` sem resposta). */
@@ -2836,7 +2836,7 @@ function testarIA() {
           var espera;
           try { espera = iaTratar(r, env); } catch(e){ iaEstado.ultimoErro = "interno"; espera = 300000; }
           iaEstado.rodando = false;
-          if(espera >= 0 && iaProxima(iaAgora())) iaAgendar(espera);
+          if(espera >= 0){ if(iaProxima(iaAgora())) iaAgendar(espera); else iaTalvezRelatorio(); }
           iaMostrarStatus();
         });
     }
@@ -2904,13 +2904,8 @@ function testarIA() {
       if(!GAS_SERVIDOR_VERSAO) return "Esperando a leitura da planilha do Google; a IA começa logo depois.";
       if(GAS_SERVIDOR_VERSAO < 2) return "Atualize o código do Apps Script (passos 2 a 4): o que está no ar ainda não tem a análise por IA.";
       if(iaEstado.parada) return "Parada: " + (IA_MOTIVOS[iaEstado.parada] || iaEstado.parada) + ".";
-      var total = 0, feitas = 0, naFila = 0;
-      calls.forEach(function(c){
-        if(!iaTemTexto(c)) return;
-        total++;
-        if(c.analysis && c.analysis.fonte === "ia") feitas++; else if(iaPrecisa(c)) naFila++;
-      });
-      var txt = "Ligada: " + feitas + " de " + total + (total === 1 ? " ligação analisada" : " ligações analisadas") + " pela IA; " + naFila + " na fila.";
+      var n = iaContagem();
+      var txt = "Ligada: " + n.feitas + " de " + n.total + (n.total === 1 ? " ligação analisada" : " ligações analisadas") + " pela IA; " + n.naFila + " na fila.";
       if(iaEstado.ultimoErro && IA_MOTIVOS[iaEstado.ultimoErro]) txt += " Último aviso: " + IA_MOTIVOS[iaEstado.ultimoErro] + ".";
       return txt;
     }
@@ -2921,6 +2916,8 @@ function testarIA() {
     }
     /* Botão "Salvar chave neste aparelho" (Configurações, cartão 3). */
     function iaLigarTela(){
+      var aprend = document.getElementById("learnContent");
+      if(aprend) aprend.addEventListener("click", function(e){ if(e && e.target && e.target.id === "btnIaRelatorio") iaAtualizarRelatorio(true); });
       var b = document.getElementById("btnSaveIa");
       if(!b) return;
       b.addEventListener("click", function(){
@@ -2933,6 +2930,213 @@ function testarIA() {
         iaMostrarStatus();
         iaAvisar();
       });
+    }
+    /* ---- relatório geral da IA (aba Aprendizado) ---- */
+    /* A IA escreve o relatório a partir de um resumo das análises (não das
+       transcrições inteiras, para caber na cota). Atualiza sozinho quando a
+       fila termina, no máximo 1 vez por dia e só com 5 análises novas; o
+       botão "Atualizar relatório" força. O relatório fica na aba "Relatorio"
+       da planilha (os dois aparelhos veem o mesmo) e numa cópia neste aparelho. */
+    var IA_RELATORIO_LS = "aa_ia_relatorio";
+    var iaRel = { lido: false, lendo: false, carregando: false, erro: "", erroEm: 0 };
+
+    function iaContagem(){
+      var total = 0, feitas = 0, naFila = 0;
+      calls.forEach(function(c){
+        if(!iaTemTexto(c)) return;
+        total++;
+        if(c.analysis && c.analysis.fonte === "ia") feitas++; else if(iaPrecisa(c)) naFila++;
+      });
+      return { total: total, feitas: feitas, naFila: naFila };
+    }
+    function iaRelatorioSistema(){
+      var linhas = [
+        "Você é supervisor de vendas da NervoVision e treina o vendedor Gabriel. Ele liga para pessoas que pediram informação no WhatsApp sobre um suplemento para a visão. Muitos clientes são idosos.",
+        "Você recebe um resumo das análises que a IA fez das ligações dele: quantas fecharam, a média de cada critério (todas | as que fecharam | as que não fecharam), as objeções dos clientes, os porquês de notas baixas (B, nota até 4) e altas (A, nota 7 ou mais) e as listas do que melhorar e do que funcionou.",
+        "",
+        "Escreva um relatório para o Gabriel, falando direto com ele (\"você...\"):",
+        "1. Em \"maisErra\", até 5 pontos que ele mais erra, do mais importante para o menos importante. Em \"ponto\", um nome curto; em \"porque\", 1 ou 2 frases com a prova tirada do resumo (médias, porquês).",
+        "2. Em \"maisAcerta\", até 5 pontos que ele mais acerta, no mesmo formato.",
+        "3. Em \"comoCorrigir\", até 5 passos práticos para corrigir os erros, cada um com um exemplo do que falar.",
+        "4. Em \"manter\", até 5 coisas que ele deve continuar fazendo.",
+        "5. Em \"vendasDiferenca\", 2 a 4 frases sobre o que as ligações que fecharam têm de diferente das que não fecharam. Se houver menos de 3 ligações que fecharam, diga que ainda há poucas vendas para comparar e fale do que já dá para ver.",
+        "",
+        "Regras:",
+        "- Use só o que está no resumo. Não invente números nem falas.",
+        "- Português do Brasil simples, frases curtas.",
+        "- Nunca sugira prometer cura ou resultado, inventar desconto ou escassez, nem dizer que o produto não tem contraindicação.",
+        "",
+        "Critérios avaliados em cada ligação:"
+      ];
+      PARAMS.forEach(function(p){ linhas.push("- " + p.name + ": " + p.desc); });
+      return linhas.join("\n");
+    }
+    function iaRelatorioEsquema(){
+      var item = { type: "array", items: iaObjeto({ ponto: { type: "string" }, porque: { type: "string" } }) };
+      return iaObjeto({ maisErra: item, maisAcerta: JSON.parse(JSON.stringify(item)),
+        comoCorrigir: { type: "array", items: { type: "string" } }, manter: { type: "array", items: { type: "string" } },
+        vendasDiferenca: { type: "string" } });
+    }
+    function iaComIA(lista){ return (lista || []).filter(function(c){ return c && c.analysis && c.analysis.fonte === "ia" && c.scores; }); }
+    /* Resumo das análises da IA para o relatório: {texto, base} ou null. */
+    function iaResumoRelatorio(lista){
+      var ia = iaComIA(lista).sort(function(a, b){ return iaTempo(b) - iaTempo(a); });
+      if(!ia.length) return null;
+      var fe = ia.filter(function(c){ return c.outcome === "fechou"; }), nf = ia.filter(function(c){ return c.outcome === "nao_fechou"; });
+      var re = ia.filter(function(c){ return c.outcome === "retorno"; });
+      function media(arr, k){
+        if(!arr.length) return "—";
+        var s = arr.reduce(function(t, c){ return t + (Number(c.scores[k]) || 0); }, 0);
+        return (Math.round(s / arr.length * 10) / 10).toFixed(1).replace(".", ",");
+      }
+      var L = ["Ligações analisadas pela IA: " + ia.length + " (fechou: " + fe.length + "; ficou de retornar: " + re.length + "; não fechou: " + nf.length + ").",
+               "", "Média de cada critério (todas | fecharam | não fecharam):"];
+      PARAMS.forEach(function(p){ L.push("- " + p.name + ": " + media(ia, p.key) + " | " + media(fe, p.key) + " | " + media(nf, p.key)); });
+      var obj = {};
+      ia.forEach(function(c){ (c.objections || []).forEach(function(o){ if(o && o.type) obj[o.type] = (obj[o.type] || 0) + 1; }); });
+      var tipos = Object.keys(obj).sort(function(a, b){ return obj[b] - obj[a]; });
+      L.push("", "Objeções dos clientes:");
+      if(!tipos.length) L.push("- nenhuma");
+      tipos.forEach(function(k){ L.push("- " + k + ": " + obj[k]); });
+      L.push("", "Porquês das notas (B = nota até 4; A = nota 7 ou mais):");
+      PARAMS.forEach(function(p){
+        var baixas = [], altas = [];
+        ia.forEach(function(c){
+          var w = c.analysis.why && c.analysis.why[p.key], tx = iaTexto(w && w.texto, 160), v = Number(c.scores[p.key]) || 0;
+          if(!tx) return;
+          if(v <= 4){ if(baixas.length < 3) baixas.push(tx); }
+          else if(v >= 7 && altas.length < 2) altas.push(tx);
+        });
+        if(!baixas.length && !altas.length) return;
+        L.push(p.name + ":");
+        baixas.forEach(function(t){ L.push("  B: " + t); });
+        altas.forEach(function(t){ L.push("  A: " + t); });
+      });
+      var mel = [], fun = [];
+      ia.forEach(function(c){
+        (c.analysis.improve || []).forEach(function(t){ t = iaTexto(t, 160); if(t && mel.length < 15) mel.push(t); });
+        (c.analysis.worked || []).forEach(function(t){ t = iaTexto(t, 160); if(t && fun.length < 15) fun.push(t); });
+      });
+      L.push("", "O que melhorar (mais recentes):");
+      mel.forEach(function(t){ L.push("- " + t); });
+      L.push("", "O que funcionou (mais recentes):");
+      fun.forEach(function(t){ L.push("- " + t); });
+      var texto = L.join("\n");
+      if(texto.length > 9000){ texto = texto.slice(0, 9000); texto = texto.slice(0, texto.lastIndexOf("\n")); }
+      return { texto: texto, base: ia.length };
+    }
+    /* Relatório automático: 5 análises novas desde o guardado e nenhum de hoje. */
+    function iaPrecisaRelatorio(g, n, hoje){
+      var base = g ? (Number(g.base) || 0) : 0;
+      if(n - base < 5) return false;
+      return !(g && g.data && iaHoje(new Date(g.data).getTime()) === hoje);
+    }
+    function iaRelatorioLimpo(r){
+      if(!r || typeof r !== "object" || Array.isArray(r)) return null;
+      function pontos(v){
+        return (Array.isArray(v) ? v : []).filter(function(x){ return x && typeof x === "object" && iaTexto(x.ponto, 200); }).slice(0, 6)
+          .map(function(x){ return { ponto: iaTexto(x.ponto, 200), porque: iaTexto(x.porque, 600) }; });
+      }
+      var limpo = { maisErra: pontos(r.maisErra), maisAcerta: pontos(r.maisAcerta), comoCorrigir: iaLista(r.comoCorrigir, 600),
+        manter: iaLista(r.manter, 600), vendasDiferenca: iaTexto(r.vendasDiferenca, 1200) };
+      return (limpo.maisErra.length || limpo.maisAcerta.length || limpo.comoCorrigir.length || limpo.manter.length || limpo.vendasDiferenca) ? limpo : null;
+    }
+    function iaRelatorioGuardado(){
+      var g;
+      try { g = JSON.parse(localStorage.getItem(IA_RELATORIO_LS) || "null"); } catch(e){ return null; }
+      return (g && typeof g === "object" && g.relatorio && typeof g.relatorio === "object") ? g : null;
+    }
+    function iaRelatorioGuardar(g){ try { localStorage.setItem(IA_RELATORIO_LS, JSON.stringify(g)); } catch(e){} }
+    function iaDataHora(iso){
+      var d = new Date(iso); if(isNaN(d.getTime())) return "";
+      function dd(n){ return (n < 10 ? "0" : "") + n; }
+      return dd(d.getDate()) + "/" + dd(d.getMonth() + 1) + "/" + d.getFullYear() + " às " + dd(d.getHours()) + ":" + dd(d.getMinutes());
+    }
+    /* Conteúdo do cartão do relatório. g = guardado (ou null); n = análises da
+       IA agora; m = ligações com texto agora. */
+    function iaRelatorioHtml(g, n, m){
+      function lista(arr, fn){ return (Array.isArray(arr) && arr.length) ? "<ul class='tight'>" + arr.map(function(x){ return "<li>" + fn(x) + "</li>"; }).join("") + "</ul>" : '<p class="hint">—</p>'; }
+      function ponto(x){ return "<strong>" + esc(x && x.ponto) + "</strong>" + (x && x.porque ? " — " + esc(x.porque) : ""); }
+      var h = '<div class="card"><h3>🤖 Relatório geral da IA</h3>';
+      if(!g){
+        h += '<p class="hint" style="margin-top:0">' + (n < 5
+          ? "O relatório aparece quando houver 5 ligações analisadas pela IA (agora: " + n + ")."
+          : "O relatório ainda não foi gerado. Ele sai sozinho quando a fila da IA terminar, ou pelo botão abaixo.") + "</p>";
+      } else {
+        var r = g.relatorio;
+        h += "<h4>❌ O que o Gabriel mais erra</h4>" + lista(r.maisErra, ponto)
+          + "<h4>✅ O que mais acerta</h4>" + lista(r.maisAcerta, ponto)
+          + "<h4>🔧 Como corrigir</h4>" + lista(r.comoCorrigir, esc)
+          + "<h4>📌 O que manter</h4>" + lista(r.manter, esc)
+          + "<h4>💰 O que as vendas fechadas têm de diferente</h4><p style=\"margin:4px 0\">" + (r.vendasDiferenca ? esc(r.vendasDiferenca) : "—") + "</p>";
+        var novas = n - (Number(g.base) || 0);
+        h += '<p class="hint">Baseado em ' + (Number(g.base) || 0) + " de " + (Number(g.total) || 0) + " ligações (só as analisadas pela IA) · atualizado em " + iaDataHora(g.data)
+          + (novas > 0 ? " · " + novas + (novas === 1 ? " análise nova" : " análises novas") + " desde então" : "") + "</p>";
+      }
+      if(iaRel.carregando) h += '<p class="hint" role="status">Gerando o relatório com a IA… pode levar até 1 minuto.</p>';
+      else if(iaRel.erro) h += '<p class="hint" role="status">Não deu para atualizar agora: ' + esc(IA_MOTIVOS[iaRel.erro] || iaRel.erro) + ".</p>";
+      if(g || n > 0) h += '<div class="row" style="margin-top:10px"><button type="button" class="btn small" id="btnIaRelatorio"' + (iaRel.carregando ? " disabled" : "") + ">Atualizar relatório</button></div>";
+      return h + "</div>";
+    }
+    function iaRelatorioInterno(){
+      var g = iaRelatorioGuardado();
+      if(!iaConfigurada() && !g) return '<div class="card"><h3>🤖 Relatório geral da IA</h3><p class="hint" style="margin-top:0">Ligue a análise por IA em Configurações (cartão 3) para ver aqui o que o Gabriel mais erra, o que mais acerta e como melhorar.</p></div>';
+      var cont = iaContagem();
+      return iaRelatorioHtml(g, cont.feitas, cont.total);
+    }
+    /* Topo da aba Aprendizado (renderLearn). */
+    function iaRelatorioTela(){ return '<div id="iaRelatorioCaixa">' + iaRelatorioInterno() + "</div>"; }
+    function iaMostrarRelatorio(){
+      if(typeof document === "undefined") return;
+      var el = document.getElementById("iaRelatorioCaixa");
+      if(el) el.innerHTML = iaRelatorioInterno();
+    }
+    /* Pede o relatório à IA. forcar = botão (ignora a regra do automático). */
+    function iaAtualizarRelatorio(forcar){
+      if(forcar && !iaConfigurada()){ toast("Ligue a análise por IA em Configurações (cartão 3) para gerar o relatório."); return false; }
+      if(iaRel.carregando || iaRel.lendo || !iaConfigurada()) return false;
+      if(!forcar && (iaEstado.rodando || (iaRel.erroEm && iaAgora() - iaRel.erroEm < 1800000))) return false;
+      var resumo = iaResumoRelatorio(calls);
+      if(!resumo){ if(forcar) toast("Ainda não há ligação analisada pela IA para montar o relatório."); return false; }
+      if(!forcar && !iaPrecisaRelatorio(iaRelatorioGuardado(), resumo.base, iaHoje(iaAgora()))) return false;
+      var total = iaContagem().total;
+      iaRel.carregando = true; iaRel.erro = "";
+      iaMostrarRelatorio();
+      iaPedir({ action: "gerarRelatorio", chave: iaChave(), sistema: iaRelatorioSistema(), esquema: iaRelatorioEsquema(),
+                texto: resumo.texto, base: resumo.base, total: total }, 120000)
+        .then(function(r){
+          iaRel.carregando = false;
+          var rel = (r && r.ok) ? iaRelatorioLimpo(r.relatorio) : null;
+          if(rel){
+            iaRelatorioGuardar({ relatorio: rel, data: String(r.data || new Date(iaAgora()).toISOString()), base: Number(r.base) || resumo.base, total: Number(r.total) || total });
+            iaRel.erro = ""; iaRel.erroEm = 0;
+          } else {
+            iaRel.erro = (r && r.erro) ? String(r.erro) : ((r && r.ok) ? "formato" : "rede");
+            iaRel.erroEm = iaAgora();
+          }
+          iaMostrarRelatorio();
+        });
+      return true;
+    }
+    /* Uma vez por abertura do site: traz o relatório da planilha, se for mais novo. */
+    function iaLerRelatorio(){
+      iaRel.lido = true; iaRel.lendo = true;
+      return iaPedir({ action: "lerRelatorio", chave: iaChave() }, 60000).then(function(r){
+        iaRel.lendo = false;
+        var rel = (r && r.ok) ? iaRelatorioLimpo(r.relatorio) : null;
+        var g = iaRelatorioGuardado();
+        if(rel && r.data && !(g && g.data && String(g.data) >= String(r.data))){
+          iaRelatorioGuardar({ relatorio: rel, data: String(r.data), base: Number(r.base) || 0, total: Number(r.total) || 0 });
+          iaMostrarRelatorio();
+        }
+      });
+    }
+    /* Chamado quando a fila da IA está vazia. Com menos de 5 análises da IA
+       não há relatório automático para ler nem gerar (o botão continua valendo). */
+    function iaTalvezRelatorio(){
+      if(!iaConfigurada() || iaEstado.rodando || iaRel.carregando || iaRel.lendo || iaComIA(calls).length < 5) return;
+      if(!iaRel.lido){ iaLerRelatorio().then(function(){ iaAtualizarRelatorio(false); }); return; }
+      iaAtualizarRelatorio(false);
     }
     /* ---- fim da análise pela IA ---- */
 
