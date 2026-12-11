@@ -527,6 +527,56 @@ function encurtar_(s, max) {
   return { texto: s.slice(0, ini) + "\n[... trecho do meio omitido ...]\n" + s.slice(s.length - fim), longa: true };
 }
 
+/* Cabeçalho da resposta sem diferenciar maiúsculas de minúsculas. */
+function cabecalho_(resp, nome) {
+  var h = resp.getHeaders() || {}, alvo = nome.toLowerCase();
+  for (var k in h) {
+    if (Object.prototype.hasOwnProperty.call(h, k) &amp;&amp; k.toLowerCase() === alvo) return String(h[k]);
+  }
+  return "";
+}
+
+/* Chama a Groq pedindo a resposta no formato (JSON) mandado pelo site.
+   Devolve { ok: true, json, uso, limites } ou { ok: false, erro, espera }. */
+function chamarGroq_(cfg, sistema, usuario, esquema) {
+  var corpo = {
+    model: cfg.modelo,
+    messages: [{ role: "system", content: sistema }, { role: "user", content: usuario }],
+    response_format: { type: "json_schema", json_schema: { name: "resposta", strict: true, schema: esquema } },
+    temperature: 0.3,
+    max_completion_tokens: 2500
+  };
+  if (cfg.modelo.indexOf("openai/gpt-oss") === 0) corpo.reasoning_effort = "low";
+  var resp;
+  try {
+    resp = UrlFetchApp.fetch(GROQ_URL, { method: "post", contentType: "application/json",
+      headers: { Authorization: "Bearer " + cfg.groq }, payload: JSON.stringify(corpo), muteHttpExceptions: true });
+  } catch (err) {
+    return { ok: false, erro: "groq" };
+  }
+  var status = resp.getResponseCode();
+  if (status === 429) return { ok: false, erro: "cota", espera: Number(cabecalho_(resp, "retry-after")) || 60 };
+  if (status === 401 || status === 403) return { ok: false, erro: "groq_chave" };
+  if (status === 413) return { ok: false, erro: "grande" };
+  if (status !== 200) return { ok: false, erro: "groq", status: status };
+  try {
+    var dados = JSON.parse(resp.getContentText());
+    var json = JSON.parse(dados.choices[0].message.content);
+    if (!objeto_(json)) return { ok: false, erro: "formato" };
+    var limites = {};
+    ["x-ratelimit-limit-tokens", "x-ratelimit-limit-requests", "x-ratelimit-remaining-tokens", "x-ratelimit-remaining-requests"]
+      .forEach(function (k) { limites[k] = cabecalho_(resp, k); });
+    return { ok: true, json: json, uso: dados.usage || null, limites: limites };
+  } catch (err) {
+    return { ok: false, erro: "formato" };
+  }
+}
+
+function usuarioIA_(resultado, texto, longa) {
+  return "Resultado registrado: " + RESULTADOS_IA[resultado] + (longa ? " (ligação longa: só o início e o fim)" : "") +
+    "\n\nTranscrição:\n" + texto;
+}
+
 /* Analisa uma ligação. Pedido: chave, ligacaoId, tipo ("nova" ou
    "antiga"), resultado, transcricao, sistema, esquema, versao. */
 function analisar_(b) {
@@ -539,7 +589,15 @@ function analisar_(b) {
     return { ok: false, erro: "pedido" };
   }
   if (b.transcricao.trim().length &lt; 40) return { ok: false, erro: "curta" };
-  return { ok: false, erro: "groq" };
+  var mascarado = mascarar_(b.transcricao);
+  var curto = encurtar_(mascarado, MAX_TRANSCRICAO);
+  var r = chamarGroq_(cfg, b.sistema, usuarioIA_(b.resultado, curto.texto, curto.longa), b.esquema);
+  if (!r.ok &amp;&amp; r.erro === "grande" &amp;&amp; mascarado.length &gt; MAX_TRANSCRICAO_REDUZIDA) {
+    curto = encurtar_(mascarado, MAX_TRANSCRICAO_REDUZIDA);
+    r = chamarGroq_(cfg, b.sistema, usuarioIA_(b.resultado, curto.texto, curto.longa), b.esquema);
+  }
+  if (!r.ok) return r;
+  return { ok: true, analise: r.json, longa: curto.longa, reaproveitada: false };
 }
 /* ==== Análise por IA (Groq) — fim ==== */</pre>
             <button type="button" class="btn small" id="btnCopyGas">Copiar código do Apps Script</button>
