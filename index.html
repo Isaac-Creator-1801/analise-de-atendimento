@@ -199,6 +199,9 @@
       .dlg-in h3{ margin-top:0; }
       code, pre.code{ font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:.8rem; }
       pre.code{ background:var(--surface2); border:1px solid var(--line); border-radius:10px; padding:12px; overflow:auto; white-space:pre-wrap; }
+      .code-box{ max-height:190px; overflow:auto; background:var(--surface2); border:1px solid var(--line); border-radius:10px; margin:0 0 12px; }
+      .code-box pre.code{ margin:0; border:0; border-radius:0; background:transparent; overflow:visible; overflow-wrap:anywhere; }
+      .code-box:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
       .toast{ position:fixed; left:50%; transform:translateX(-50%); bottom:calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 18px);
         background:var(--ink); color:var(--bg); padding:11px 18px; border-radius:999px; font-weight:700; font-size:.9rem; z-index:99;
         box-shadow:var(--shadow); opacity:0; pointer-events:none; transition:opacity .25s; max-width:92vw; text-align:center; }
@@ -335,14 +338,14 @@
             <h3>1. Criar o backend no Google (Apps Script)</h3>
             <ol style="margin:6px 0 10px 18px; padding:0">
               <li>Crie uma <strong>Planilha Google</strong> nova em <strong>sheets.google.com</strong>.</li>
-              <li>Na planilha, abra <strong>Extensões → Apps Script</strong>, apague o conteúdo do editor, cole o código abaixo e salve.</li>
+              <li>Na planilha, abra <strong>Extensões → Apps Script</strong>, apague o conteúdo do editor, cole o código (botão <strong>Copiar código do Apps Script</strong>, logo abaixo) e salve.</li>
               <li>No editor do Apps Script, rode a função <strong>instalar</strong> uma vez e autorize o acesso — ela cria a aba “Ligacoes” com os cabeçalhos (data, cliente, transcrição, notas, resultado, objeções, pagamento e link do áudio).</li>
               <li>Clique em <strong>Implantar → Nova implantação → App da Web</strong>: “Executar como: Eu” e “Quem tem acesso: Qualquer pessoa”. Copie a <strong>URL do Web App</strong> (termina em <code>/exec</code>).</li>
               <li><strong>Não é preciso criar nem compartilhar pasta nenhuma no Drive.</strong> O script cria sozinho a pasta <strong>“Audios Analise de Atendimento”</strong> no Drive da conta dona do script e guarda os áudios lá — quem envia uma gravação pelo site não precisa de permissão nenhuma. (Se um dia quiser usar uma pasta específica, o ID dela pode ser colado no passo 2, mas é opcional.)</li>
               <li>Copie também o <strong>ID da planilha</strong> — o trecho depois de <code>/d/</code> no link da planilha.</li>
               <li>Cole a <strong>URL do Web App</strong> e o <strong>ID da planilha</strong> no passo 2 desta página e salve (o ID da pasta é opcional). Pronto: os dois aparelhos passam a ver os mesmos dados.</li>
             </ol>
-            <pre class="code" id="gasCode">/* ============================================================
+            <div class="code-box" tabindex="0" role="region" aria-label="Prévia do código do Apps Script"><pre class="code" id="gasCode">/* ============================================================
    Análise de Atendimento — backend Google (grátis)
    Planilha Google = dados | Google Drive = áudios das ligações
    Cole TODO este código no Apps Script da planilha
@@ -751,8 +754,8 @@ function testarIA() {
   Logger.log("Tokens usados neste teste: " + JSON.stringify(r.uso));
   Logger.log("Limites da conta: " + JSON.stringify(r.limites));
 }
-/* ==== Análise por IA (Groq) — fim ==== */</pre>
-            <button type="button" class="btn small" id="btnCopyGas">Copiar código do Apps Script</button>
+/* ==== Análise por IA (Groq) — fim ==== */</pre></div>
+            <button type="button" class="btn primary" id="btnCopyGas">Copiar código do Apps Script</button>
           </div>
 
           <div class="card">
@@ -3236,7 +3239,7 @@ function testarIA() {
        salvo. Ao publicar uma versão nova, some 1 ao número abaixo
        (1, 2, 3...): é ele que faz o aviso aparecer em quem está com a aba
        aberta, e aparece no rodapé e em Configurações como "Versão N". */
-    var APP_VERSION = "3";
+    var APP_VERSION = "4";
     var UPDATE_CHECK_MS = 10 * 60 * 1000, updateLastCheck = 0;
     function parseAppVersion(html){ var m = /var APP_VERSION = "(\d[^"]*)"/.exec(html || ""); return m ? m[1] : null; }
     function appVersionLabel(){ return "Versão " + APP_VERSION; }
