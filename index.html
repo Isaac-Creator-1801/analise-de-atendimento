@@ -202,13 +202,15 @@
       .code-box{ max-height:190px; overflow:auto; background:var(--surface2); border:1px solid var(--line); border-radius:10px; margin:0 0 12px; }
       .code-box pre.code{ margin:0; border:0; border-radius:0; background:transparent; overflow:visible; overflow-wrap:anywhere; }
       .code-box:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
-      .key-box{ display:flex; align-items:flex-start; gap:10px; padding:10px 14px; margin:14px 0 4px; border:1px solid var(--line); border-radius:10px; }
+      .key-box{ display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:12px 14px; margin:14px 0 4px; border:1px solid var(--line); border-radius:10px; }
       .key-box[hidden]{ display:none; }
-      .key-box .key-ico{ font-weight:800; font-size:1.05rem; line-height:1.35; }
-      .key-box .key-tit{ display:block; }
-      .key-box .key-sub{ display:block; font-size:.86rem; color:var(--ink); }
-      .key-box.com{ background:var(--good-soft); border-color:var(--good); color:var(--accent-dark); }
-      .key-box.sem{ background:var(--bad-soft); border-color:var(--bad); color:var(--bad); }
+      .key-box .key-word{ display:inline-block; padding:4px 14px; border-radius:999px; font-size:1.1rem; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:#fff; }
+      @media (prefers-color-scheme: dark){ .key-box .key-word{ color:#08130d; } }
+      .key-box .key-sub{ font-size:.9rem; color:var(--ink); }
+      .key-box.com{ background:var(--good-soft); border-color:var(--good); }
+      .key-box.sem{ background:var(--bad-soft); border-color:var(--bad); }
+      .key-box.com .key-word{ background:var(--good); }
+      .key-box.sem .key-word{ background:var(--bad); }
       .toast{ position:fixed; left:50%; transform:translateX(-50%); bottom:calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 18px);
         background:var(--ink); color:var(--bg); padding:11px 18px; border-radius:999px; font-weight:700; font-size:.9rem; z-index:99;
         box-shadow:var(--shadow); opacity:0; pointer-events:none; transition:opacity .25s; max-width:92vw; text-align:center; }
@@ -2942,9 +2944,9 @@ function testarIA() {
     /* Caixinha do cartão 3: verde com a chave salva neste aparelho,
        vermelha sem a chave ou com a chave recusada pelo Apps Script. */
     var IA_CHAVE_CAIXA = {
-      com: '<span class="key-ico" aria-hidden="true">✓</span><span><strong class="key-tit">Com a chave de acesso neste aparelho</strong><span class="key-sub">Está salva aqui e não precisa digitar de novo. Clicar em Salvar com o campo vazio apaga a chave.</span></span>',
-      sem: '<span class="key-ico" aria-hidden="true">✕</span><span><strong class="key-tit">Sem a chave de acesso neste aparelho</strong><span class="key-sub">A IA não roda aqui. Digite a CHAVE_ACESSO abaixo e clique em Salvar.</span></span>',
-      errada: '<span class="key-ico" aria-hidden="true">✕</span><span><strong class="key-tit">A chave deste aparelho está errada</strong><span class="key-sub">Ela não confere com a CHAVE_ACESSO do Apps Script. Digite a certa abaixo e clique em Salvar.</span></span>'
+      com: '<strong class="key-word"><span aria-hidden="true">✓</span> Com chave</strong><span class="key-sub">A chave de acesso está salva neste aparelho. Não precisa digitar de novo; clicar em Salvar com o campo vazio apaga a chave.</span>',
+      sem: '<strong class="key-word"><span aria-hidden="true">✕</span> Sem chave</strong><span class="key-sub">Este aparelho não tem a chave de acesso, então a IA não roda aqui. Digite a CHAVE_ACESSO abaixo e clique em Salvar.</span>',
+      errada: '<strong class="key-word"><span aria-hidden="true">✕</span> Chave errada</strong><span class="key-sub">A chave deste aparelho não confere com a CHAVE_ACESSO do Apps Script. Digite a certa abaixo e clique em Salvar.</span>'
     };
     function iaChaveEstado(){ if(!iaChave()) return "sem"; return iaEstado.parada === "chave" ? "errada" : "com"; }
     function iaMostrarStatus(){
