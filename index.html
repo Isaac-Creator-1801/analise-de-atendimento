@@ -2903,7 +2903,7 @@ function testarIA() {
       if(!iaChave()) return "Falta a chave de acesso neste aparelho (passo 5).";
       if(!GAS_SERVIDOR_VERSAO) return "Esperando a leitura da planilha do Google; a IA começa logo depois.";
       if(GAS_SERVIDOR_VERSAO < 2) return "Atualize o código do Apps Script (passos 2 a 4): o que está no ar ainda não tem a análise por IA.";
-      if(iaEstado.parada) return "Parada: " + (IA_MOTIVOS[iaEstado.parada] || iaEstado.parada) + ".";
+      if(iaEstado.parada) return "Parada: " + (IA_MOTIVOS[iaEstado.parada] || iaEstado.parada) + ". Depois de corrigir, recarregue a página.";
       var n = iaContagem();
       var txt = "Ligada: " + n.feitas + " de " + n.total + (n.total === 1 ? " ligação analisada" : " ligações analisadas") + " pela IA; " + n.naFila + " na fila.";
       if(iaEstado.ultimoErro && IA_MOTIVOS[iaEstado.ultimoErro]) txt += " Último aviso: " + IA_MOTIVOS[iaEstado.ultimoErro] + ".";
