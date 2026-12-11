@@ -1252,7 +1252,7 @@ function testarIA() {
     }
     function analyzeCall(transcript, outcome){
       var t = transcript || "";
-      var scores = {}, detail = {}, why = {};
+      var scores = {}, detail = {}, porques = {};
       PARAMS.forEach(function(p){
         var hits = countHits(t, p.words);
         var base = t.trim().length < 40 ? 2 : 3;
@@ -1260,7 +1260,7 @@ function testarIA() {
         if(p.key === "dor") s = Math.min(10, s + (t.split("?").length - 1) * 0.7);
         scores[p.key] = Math.round(s * 10) / 10;
         detail[p.key] = hits;
-        why[p.key] = whyFrases(t, p);
+        porques[p.key] = whyFrases(t, p);
       });
       var avg = PARAMS.reduce(function(a, p){ return a + scores[p.key]; }, 0) / PARAMS.length;
 
@@ -1288,7 +1288,7 @@ function testarIA() {
       if(!objections.length && t.trim().length >= 40) objections.push({ type: "Nenhuma objeção clara detectada", quote: "", response: "Se o cliente não objetou e mesmo assim não fechou, a objeção ficou escondida. Pergunte direto: \"O que falta para a senhora decidir: o valor, a confiança ou a data do pagamento?\"" });
 
       var alertTxt = alerts.length ? " Atenção: " + alerts.length + (alerts.length === 1 ? " alerta" : " alertas") + " contra o roteiro (" + alerts.map(function(a){ return a.type.toLowerCase(); }).join("; ") + "), que tiram ponto da nota." : "";
-      var analysis = { worked: worked, improve: improve, verdict: "", nextSteps: [], alerts: alerts, why: why, fonte: "frases", versaoResultado: VERSAO_RESULTADO };
+      var analysis = { worked: worked, improve: improve, verdict: "", nextSteps: [], alerts: alerts, why: porques, fonte: "frases", versaoResultado: VERSAO_RESULTADO };
       if(outcome === "fechou"){
         analysis.verdict = "Venda fechada. O que deu certo: " + (worked.length ? worked.slice(0, 2).map(function(w){ return w.split(" — ")[0]; }).join(" e ") : "condução geral da conversa") + "." + alertTxt;
         analysis.nextSteps = ["Mandar o resumo no WhatsApp (kit, valor, forma de pagamento e data de entrega) e só enviar depois do CONFIRMO.", "Conferir endereço completo (número, apartamento, CEP, ponto de referência) e que o próprio cliente vai receber.", "Programar a entrega para a data da aposentadoria ou do salário e ligar 1 dia antes.", "Na mensagem pós-venda: \"Uso embaixo da língua. Não pingar nos olhos.\""];
