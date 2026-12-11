@@ -180,6 +180,10 @@
       .bar i{ display:block; height:100%; background:var(--accent); border-radius:99px; }
       .bar i.mid{ background:var(--gold); } .bar i.low{ background:var(--bad); }
       .score-row .pval{ font:800 1rem "Archivo",sans-serif; text-align:right; }
+      .score-row .why{ grid-column:1/-1; font-size:.84rem; color:var(--muted); line-height:1.4; margin-top:-2px; }
+      .score-row .why .tr{ font-style:italic; color:var(--ink); }
+      .pill.ia{ background:var(--accent-soft); color:var(--accent-dark); }
+      .pill.frases{ background:var(--surface2); color:var(--muted); border:1px solid var(--line); }
       @media (max-width:560px){ .score-row{ grid-template-columns:120px 1fr 38px; } }
       ul.tight{ margin:6px 0 6px 18px; padding:0; } ul.tight li{ margin-bottom:5px; }
       .obj{ border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:10px; background:var(--surface2); }
@@ -384,14 +388,18 @@ function doGet(e) {
       audioLink: r[15]
     });
   }
-  return saida_({ ok: true, ligacoes: lista });
+  return saida_({ ok: true, versao: VERSAO_SERVIDOR, ligacoes: lista });
 }
 
 function doPost(e) {
   var b = JSON.parse(e.postData.contents);
   if (b.action === "salvarAudio")    return saida_(salvarAudio(b));
   if (b.action === "excluirLigacao") return saida_(excluirLigacao(b));
-  return saida_(salvarLigacao(b)); // action: "salvarLigacao"
+  if (b.action === "analisar")       return saida_(analisar_(b));
+  if (b.action === "gerarRelatorio") return saida_(gerarRelatorio_(b));
+  if (b.action === "lerRelatorio")   return saida_(lerRelatorio_(b));
+  if (!b.action || b.action === "salvarLigacao") return saida_(salvarLigacao(b));
+  return saida_({ ok: false, erro: "acao" });
 }
 
 /* Grava a ligação como uma linha na planilha (cria ou atualiza
@@ -466,7 +474,265 @@ function excluirLigacao(b) {
     if (String(ids[i][0]) === String(b.id)) { sh.deleteRow(i + 1); break; }
   }
   return { ok: true, id: b.id };
-}</pre>
+}
+
+/* ==== Análise por IA (Groq) — início ====
+   A chave da Groq e a chave de acesso ficam só nas Propriedades do
+   script (Configurações do projeto → Propriedades do script):
+     GROQ_API_KEY = a chave criada em console.groq.com/keys
+     CHAVE_ACESSO = uma senha inventada (12 caracteres ou mais), digitada
+                    também no site, em Configurações → Análise por IA
+   Opcional: GROQ_MODELO (padrão: openai/gpt-oss-120b).
+   O site manda as instruções e o formato da resposta; aqui o pedido é
+   conferido, os números longos são escondidos e a Groq é chamada. */
+var VERSAO_SERVIDOR = 2;
+var ABA_IA = "AnalisesIA";
+var CAB_IA = ["id", "hash", "resultado", "data", "analise", "longa"];
+var ABA_RELATORIO = "Relatorio";
+var CAB_RELATORIO = ["data", "base", "total", "relatorio"];
+var GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+var GROQ_MODELO_PADRAO = "openai/gpt-oss-120b";
+var LIMITE_ANTIGAS_DIA = 10;
+var MAX_TRANSCRICAO = 9000;
+var MAX_TRANSCRICAO_REDUZIDA = 5000;
+var RESULTADOS_IA = { fechou: "Fechou a venda", retorno: "Ficou de retornar", nao_fechou: "Não fechou" };
+
+function iaConfig_() {
+  var p = PropertiesService.getScriptProperties();
+  return { groq: p.getProperty("GROQ_API_KEY") || "", chave: p.getProperty("CHAVE_ACESSO") || "",
+           modelo: p.getProperty("GROQ_MODELO") || GROQ_MODELO_PADRAO };
+}
+
+/* Devolve null quando o pedido pode seguir; senão, o erro. */
+function iaAutorizar_(b, cfg) {
+  if (!cfg.groq || !cfg.chave || cfg.chave.length &lt; 12) return { ok: false, erro: "config" };
+  if (typeof b.chave !== "string" || b.chave !== cfg.chave) return { ok: false, erro: "chave" };
+  return null;
+}
+
+function texto_(v, min, max) { return typeof v === "string" &amp;&amp; v.length &gt;= min &amp;&amp; v.length &lt;= max; }
+function objeto_(v) { return !!v &amp;&amp; typeof v === "object" &amp;&amp; !Array.isArray(v); }
+function tem_(obj, k) { return typeof k === "string" &amp;&amp; Object.prototype.hasOwnProperty.call(obj, k); }
+
+/* Esconde números longos antes de mandar o texto à Groq: CPF,
+   telefone, CEP e cartão, com algarismos (8 ou mais, com espaço,
+   ponto, hífen ou parênteses entre eles) ou ditados por extenso
+   (7 ou mais números seguidos). Datas com barra e preços ficam. */
+var NUM_PALAVRA_ = "(?:zero|uma?|duas|dois|tr[eê]s|quatro|cinco|seis|meia|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos|mil|\\d+)";
+var RE_ALGARISMOS_ = /\(?\d(?:[\s.\-()]*\d){7,}/g;
+var RE_EXTENSO_ = new RegExp("\\b" + NUM_PALAVRA_ + "\\b(?:[\\s,.;\\-]+(?:e\\s+)?" + NUM_PALAVRA_ + "\\b){6,}", "gi");
+function mascarar_(s) {
+  if (typeof s !== "string") return "";
+  return s.replace(RE_ALGARISMOS_, "[número oculto]").replace(RE_EXTENSO_, "[número oculto]");
+}
+
+/* Ligação longa demais: manda o início e o fim. */
+function encurtar_(s, max) {
+  if (s.length &lt;= max) return { texto: s, longa: false };
+  var ini = Math.floor(max * 0.6), fim = max - ini;
+  return { texto: s.slice(0, ini) + "\n[... trecho do meio omitido ...]\n" + s.slice(s.length - fim), longa: true };
+}
+
+/* Cabeçalho da resposta sem diferenciar maiúsculas de minúsculas. */
+function cabecalho_(resp, nome) {
+  var h = resp.getHeaders() || {}, alvo = nome.toLowerCase();
+  for (var k in h) {
+    if (Object.prototype.hasOwnProperty.call(h, k) &amp;&amp; k.toLowerCase() === alvo) return String(h[k]);
+  }
+  return "";
+}
+
+/* Chama a Groq pedindo a resposta no formato (JSON) mandado pelo site.
+   Devolve { ok: true, json, uso, limites } ou { ok: false, erro, espera }. */
+function chamarGroq_(cfg, sistema, usuario, esquema) {
+  var corpo = {
+    model: cfg.modelo,
+    messages: [{ role: "system", content: sistema }, { role: "user", content: usuario }],
+    response_format: { type: "json_schema", json_schema: { name: "resposta", strict: true, schema: esquema } },
+    temperature: 0.3,
+    max_completion_tokens: 2500
+  };
+  if (cfg.modelo.indexOf("openai/gpt-oss") === 0) corpo.reasoning_effort = "low";
+  var resp;
+  try {
+    resp = UrlFetchApp.fetch(GROQ_URL, { method: "post", contentType: "application/json",
+      headers: { Authorization: "Bearer " + cfg.groq }, payload: JSON.stringify(corpo), muteHttpExceptions: true });
+  } catch (err) {
+    return { ok: false, erro: "groq" };
+  }
+  var status = resp.getResponseCode();
+  if (status === 429) return { ok: false, erro: "cota", espera: Number(cabecalho_(resp, "retry-after")) || 60 };
+  if (status === 401 || status === 403) return { ok: false, erro: "groq_chave" };
+  if (status === 413) return { ok: false, erro: "grande" };
+  if (status !== 200) return { ok: false, erro: "groq", status: status };
+  try {
+    var dados = JSON.parse(resp.getContentText());
+    var json = JSON.parse(dados.choices[0].message.content);
+    if (!objeto_(json)) return { ok: false, erro: "formato" };
+    var limites = {};
+    ["x-ratelimit-limit-tokens", "x-ratelimit-limit-requests", "x-ratelimit-remaining-tokens", "x-ratelimit-remaining-requests"]
+      .forEach(function (k) { limites[k] = cabecalho_(resp, k); });
+    return { ok: true, json: json, uso: dados.usage || null, limites: limites };
+  } catch (err) {
+    return { ok: false, erro: "formato" };
+  }
+}
+
+function usuarioIA_(resultado, texto, longa) {
+  return "Resultado registrado: " + RESULTADOS_IA[resultado] + (longa ? " (ligação longa: só o início e o fim)" : "") +
+    "\n\nTranscrição:\n" + texto;
+}
+
+function abaIA_(nome, cab) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(nome);
+  if (!sh) { sh = ss.insertSheet(nome); sh.appendRow(cab); }
+  return sh;
+}
+
+/* Marca curta do texto pedido: se a ligação não mudou, a análise já
+   feita é devolvida sem chamar a Groq de novo. */
+function hash_(s) {
+  var h = 5381;
+  for (var i = 0; i &lt; s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) &gt;&gt;&gt; 0;
+  return "h" + h.toString(16) + "-" + s.length;
+}
+
+function lerCacheIA_(sh, id) {
+  var v = sh.getDataRange().getValues();
+  for (var i = 1; i &lt; v.length; i++) {
+    if (String(v[i][0]) === id) return { linha: i + 1, hash: String(v[i][1]), analise: v[i][4], longa: v[i][5] === true || v[i][5] === "true" };
+  }
+  return null;
+}
+
+/* Ligações antigas analisadas hoje (no máximo LIMITE_ANTIGAS_DIA), para
+   sobrar cota da Groq para as ligações novas. */
+function hojeIA_() { return Utilities.formatDate(new Date(), "America/Sao_Paulo", "yyyy-MM-dd"); }
+function antigasHoje_(props) {
+  var x = null;
+  try { x = JSON.parse(props.getProperty("IA_ANTIGAS") || "null"); } catch (err) {}
+  return (x &amp;&amp; x.dia === hojeIA_()) ? (Number(x.n) || 0) : 0;
+}
+function somarAntiga_(props) {
+  props.setProperty("IA_ANTIGAS", JSON.stringify({ dia: hojeIA_(), n: antigasHoje_(props) + 1 }));
+}
+
+/* Analisa uma ligação. Pedido: chave, ligacaoId, tipo ("nova" ou
+   "antiga"), resultado, transcricao, sistema, esquema, versao. */
+function analisar_(b) {
+  var cfg = iaConfig_();
+  var negado = iaAutorizar_(b, cfg);
+  if (negado) return negado;
+  var tipo = b.tipo || "nova";
+  if (!texto_(b.ligacaoId, 1, 100) || !tem_(RESULTADOS_IA, b.resultado) || typeof b.transcricao !== "string" ||
+      !texto_(b.sistema, 1, 15000) || !objeto_(b.esquema) || (tipo !== "nova" &amp;&amp; tipo !== "antiga")) {
+    return { ok: false, erro: "pedido" };
+  }
+  if (b.transcricao.trim().length &lt; 40) return { ok: false, erro: "curta" };
+  var trava = LockService.getScriptLock();
+  if (!trava.tryLock(25000)) return { ok: false, erro: "ocupado" };
+  try {
+    return analisarComTrava_(b, cfg, tipo);
+  } finally {
+    trava.releaseLock();
+  }
+}
+
+/* Com a trava: dois aparelhos pedindo a mesma ligação não gastam a
+   cota duas vezes (o segundo recebe a análise guardada). */
+function analisarComTrava_(b, cfg, tipo) {
+  var sh = abaIA_(ABA_IA, CAB_IA);
+  var hash = hash_(b.transcricao + "|" + b.resultado + "|" + String(b.versao === undefined ? "" : b.versao));
+  var achado = lerCacheIA_(sh, b.ligacaoId);
+  if (achado &amp;&amp; achado.hash === hash) {
+    try { return { ok: true, analise: JSON.parse(achado.analise), longa: achado.longa, reaproveitada: true }; } catch (err) {}
+  }
+  var props = PropertiesService.getScriptProperties();
+  if (tipo === "antiga" &amp;&amp; antigasHoje_(props) &gt;= LIMITE_ANTIGAS_DIA) return { ok: false, erro: "limite_antigas" };
+  var mascarado = mascarar_(b.transcricao);
+  var curto = encurtar_(mascarado, MAX_TRANSCRICAO);
+  var r = chamarGroq_(cfg, b.sistema, usuarioIA_(b.resultado, curto.texto, curto.longa), b.esquema);
+  if (!r.ok &amp;&amp; r.erro === "grande" &amp;&amp; mascarado.length &gt; MAX_TRANSCRICAO_REDUZIDA) {
+    curto = encurtar_(mascarado, MAX_TRANSCRICAO_REDUZIDA);
+    r = chamarGroq_(cfg, b.sistema, usuarioIA_(b.resultado, curto.texto, curto.longa), b.esquema);
+  }
+  if (!r.ok) return r;
+  var linha = [b.ligacaoId, hash, b.resultado, new Date().toISOString(), JSON.stringify(r.json), curto.longa];
+  if (achado) sh.getRange(achado.linha, 1, 1, linha.length).setValues([linha]);
+  else sh.appendRow(linha);
+  if (tipo === "antiga") somarAntiga_(props);
+  return { ok: true, analise: r.json, longa: curto.longa, reaproveitada: false };
+}
+/* Relatório geral: o site manda o resumo das análises da IA; a resposta
+   fica guardada na aba Relatorio (só o último) para os dois aparelhos. */
+function gerarRelatorio_(b) {
+  var cfg = iaConfig_();
+  var negado = iaAutorizar_(b, cfg);
+  if (negado) return negado;
+  if (!texto_(b.sistema, 1, 15000) || !objeto_(b.esquema) || !texto_(b.texto, 1, 12000) ||
+      typeof b.base !== "number" || typeof b.total !== "number") return { ok: false, erro: "pedido" };
+  var trava = LockService.getScriptLock();
+  if (!trava.tryLock(25000)) return { ok: false, erro: "ocupado" };
+  try {
+    var r = chamarGroq_(cfg, b.sistema, mascarar_(b.texto), b.esquema);
+    if (!r.ok) return r;
+    var data = new Date().toISOString();
+    var sh = abaIA_(ABA_RELATORIO, CAB_RELATORIO);
+    var linha = [data, b.base, b.total, JSON.stringify(r.json)];
+    if (sh.getLastRow() &gt;= 2) sh.getRange(2, 1, 1, linha.length).setValues([linha]);
+    else sh.appendRow(linha);
+    return { ok: true, relatorio: r.json, data: data, base: b.base, total: b.total };
+  } finally {
+    trava.releaseLock();
+  }
+}
+
+function lerRelatorio_(b) {
+  var cfg = iaConfig_();
+  var negado = iaAutorizar_(b, cfg);
+  if (negado) return negado;
+  var sh = abaIA_(ABA_RELATORIO, CAB_RELATORIO);
+  if (sh.getLastRow() &lt; 2) return { ok: true, relatorio: null };
+  var v = sh.getRange(2, 1, 1, 4).getValues()[0];
+  try {
+    return { ok: true, relatorio: JSON.parse(v[3]), data: (v[0] instanceof Date) ? v[0].toISOString() : String(v[0]),
+             base: Number(v[1]) || 0, total: Number(v[2]) || 0 };
+  } catch (err) {
+    return { ok: true, relatorio: null };
+  }
+}
+
+/* Teste pelo editor do Apps Script: escolha "testarIA" e clique em
+   Executar. O registro mostra se a Groq respondeu, quantos tokens o
+   pedido usou e os limites da conta. Usa uma ligação inventada. */
+function testarIA() {
+  var cfg = iaConfig_();
+  if (!cfg.groq) {
+    Logger.log("Falta a propriedade GROQ_API_KEY (Configurações do projeto → Propriedades do script).");
+    return;
+  }
+  if (!cfg.chave || cfg.chave.length &lt; 12) {
+    Logger.log("Atenção: falta a propriedade CHAVE_ACESSO (12 caracteres ou mais). Sem ela o site não consegue pedir análises.");
+  }
+  var esquema = { type: "object", properties: { nota: { type: "number" }, porque: { type: "string" } },
+                  required: ["nota", "porque"], additionalProperties: false };
+  var ligacao = "Vendedor: Alô, boa tarde! Aqui é o Gabriel. A senhora pediu informação sobre o suplemento para a visão? " +
+    "Cliente: Pedi sim. Vendedor: O que mais incomoda a senhora hoje? Cliente: A vista embaça quando eu leio. " +
+    "Vendedor: Entendi. Posso explicar como funciona e a senhora decide com calma.";
+  var r = chamarGroq_(cfg, "Você avalia a abertura de uma ligação de vendas. Dê uma nota de 0 a 10 e diga o porquê em uma frase.",
+    usuarioIA_("retorno", ligacao, false), esquema);
+  Logger.log("Modelo: " + cfg.modelo);
+  if (!r.ok) {
+    Logger.log("A Groq NÃO respondeu certo. Erro: " + r.erro + (r.status ? " (status " + r.status + ")" : "") +
+      (r.espera ? " (esperar " + r.espera + " s)" : ""));
+    return;
+  }
+  Logger.log("A Groq respondeu certo: " + JSON.stringify(r.json));
+  Logger.log("Tokens usados neste teste: " + JSON.stringify(r.uso));
+  Logger.log("Limites da conta: " + JSON.stringify(r.limites));
+}
+/* ==== Análise por IA (Groq) — fim ==== */</pre>
             <button type="button" class="btn small" id="btnCopyGas">Copiar código do Apps Script</button>
           </div>
 
@@ -484,6 +750,25 @@ function excluirLigacao(b) {
               <button type="button" class="btn" id="btnClearCfg">Voltar ao modo local</button>
             </div>
             <p class="hint" id="cfgStatus"></p>
+          </div>
+
+          <div class="card">
+            <h3>3. Análise por IA (Groq, grátis)</h3>
+            <p class="hint" style="margin-top:0">A IA lê a transcrição de cada ligação e dá a nota de cada parâmetro com o porquê, o que funcionou, o que melhorar e as objeções. Enquanto ela não responde (ou se falhar), vale a análise por frases. CPF e telefone são escondidos antes de ir para a IA.</p>
+            <ol style="margin:6px 0 10px 18px; padding:0">
+              <li>Crie a chave grátis da Groq em <strong>console.groq.com</strong> → <strong>API Keys</strong> → <strong>Create API Key</strong> e copie.</li>
+              <li>No Apps Script, troque o código antigo pelo código do passo 1 (botão “Copiar código do Apps Script”) e salve.</li>
+              <li>No Apps Script, abra <strong>Configurações do projeto</strong> (engrenagem) → <strong>Propriedades do script</strong> e adicione duas: <code>GROQ_API_KEY</code> (a chave da Groq) e <code>CHAVE_ACESSO</code> (uma senha sua, com 12 caracteres ou mais).</li>
+              <li><strong>Implantar → Gerenciar implantações</strong> → lápis (Editar) → Versão: <strong>Nova versão</strong> → <strong>Implantar</strong>. O link do Web App continua o mesmo.</li>
+              <li>Aqui embaixo, digite a mesma <code>CHAVE_ACESSO</code> e salve. Faça isso em cada aparelho (computador e celular).</li>
+            </ol>
+            <p class="hint">Para conferir a Groq: no editor do Apps Script, escolha a função <strong>testarIA</strong> e clique em <strong>Executar</strong>; o registro mostra se ela respondeu e os limites da conta.</p>
+            <label class="f" for="cfgIaChave">Chave de acesso (a mesma CHAVE_ACESSO do Apps Script)</label>
+            <input type="password" id="cfgIaChave" placeholder="12 caracteres ou mais" autocomplete="off" />
+            <div class="row" style="margin-top:14px">
+              <button type="button" class="btn primary" id="btnSaveIa">Salvar chave neste aparelho</button>
+            </div>
+            <p class="hint" id="iaStatus" role="status"></p>
           </div>
 
           <div class="card">
@@ -862,7 +1147,8 @@ function excluirLigacao(b) {
     var LS_CALLS = "aa_calls_v2", LS_CFG = "aa_cfg_v2";
     var calls = [];
     try { calls = JSON.parse(localStorage.getItem(LS_CALLS) || "[]"); } catch(e){ calls = []; }
-    function persist(){ try { localStorage.setItem(LS_CALLS, JSON.stringify(calls)); } catch(e){ toast("Espaço do navegador cheio — exporte um backup em Configurações."); } }
+    function persist(){ try { localStorage.setItem(LS_CALLS, JSON.stringify(calls)); } catch(e){ toast("Espaço do navegador cheio — exporte um backup em Configurações."); }
+      if(typeof iaAvisar === "function") iaAvisar(); }
 
     /* Áudio no IndexedDB (o localStorage não aguenta arquivos de áudio) */
     var idb = null;
@@ -898,8 +1184,10 @@ function excluirLigacao(b) {
       fr.onerror = function(){ res(""); }; fr.readAsDataURL(blob); }); }
     /* Salva/atualiza a ligação na planilha via Apps Script. Se a ligação
        tem áudio local e ainda não está no Drive, envia o áudio junto
-       (base64) e guarda o link devolvido pelo Apps Script. */
-    function gasSaveCall(call, blobOpt){
+       (base64) e guarda o link devolvido pelo Apps Script. Com semAudio
+       (análise da IA), manda só os dados: o Apps Script mantém o link do
+       áudio que já estiver na planilha. */
+    function gasSaveCall(call, blobOpt, semAudio){
       if(!gasOn()) return Promise.resolve(false);
       var cfg = getCfg();
       var payload = { action: "salvarLigacao", id: call.id, data: call.dateISO, cliente: call.clientName, telefone: call.clientPhone,
@@ -916,7 +1204,7 @@ function excluirLigacao(b) {
       /* Tenta enviar o áudio sempre que houver áudio, mesmo sem ID de
          pasta configurado: o servidor (Apps Script) cria a pasta
          sozinho no Drive da conta dona do script. */
-      if(call.audioUrl) return send();
+      if(call.audioUrl || semAudio) return send();
       var getBlob = blobOpt ? Promise.resolve(blobOpt) : idbGet(call.id);
       return getBlob.then(function(blob){
         if(!blob) return send();
@@ -931,7 +1219,7 @@ function excluirLigacao(b) {
       var sep = cfg.gasUrl.indexOf("?") === -1 ? "?" : "&";
       return fetch(cfg.gasUrl + sep + "action=listar")
         .then(function(r){ return r.ok ? r.json() : null; })
-        .then(function(j){ return (j && j.ligacoes) ? j.ligacoes : null; })
+        .then(function(j){ if(!(j && j.ligacoes)) return null; GAS_SERVIDOR_VERSAO = Number(j.versao) || 1; return j.ligacoes; })
         .catch(function(){ return null; }); }
     function gasDeleteCall(id){ if(!gasOn()) return;
       fetch(getCfg().gasUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "excluirLigacao", id: id }) }).catch(function(){}); }
@@ -968,9 +1256,29 @@ function excluirLigacao(b) {
     }
 
     /* ---------------- motor de análise ---------------- */
+    /* Por que a nota por frases ficou assim: as frases do roteiro que
+       apareceram (do jeito que estão na transcrição, até 3) ou, sem
+       nenhuma, exemplos do que conta. Na sondagem, também as perguntas. */
+    function whyFrases(t, p){
+      var nt = norm(t), mesmo = nt.length === t.length, achadas = [], faixas = [], usadas = [];
+      p.words.forEach(function(w){
+        var nw = norm(w), i = nt.indexOf(nw); if(i === -1) return;
+        usadas.push(w);
+        var a = i, b = i + nw.length;
+        if(mesmo){ while(a > 0 && /[a-z0-9]/.test(nt.charAt(a - 1))) a--; while(b < nt.length && /[a-z0-9]/.test(nt.charAt(b))) b++; }
+        if(faixas.some(function(f){ return a < f[1] && b > f[0]; })) return;
+        faixas.push([a, b]);
+        if(achadas.length < 3) achadas.push(mesmo ? t.slice(a, b) : w);
+      });
+      var texto = achadas.length
+        ? "Apareceu: “" + achadas.join("”, “") + "”."
+        : "Nenhuma frase do roteiro apareceu. Exemplos do que conta: “" + p.words.slice(0, 3).join("”, “") + "”.";
+      if(p.key === "dor"){ var q = t.split("?").length - 1; if(q) texto += " Perguntas feitas: " + q + "."; }
+      return { texto: texto, trecho: usadas.length ? findSnippet(t, usadas) : "" };
+    }
     function analyzeCall(transcript, outcome){
       var t = transcript || "";
-      var scores = {}, detail = {};
+      var scores = {}, detail = {}, porques = {};
       PARAMS.forEach(function(p){
         var hits = countHits(t, p.words);
         var base = t.trim().length < 40 ? 2 : 3;
@@ -978,6 +1286,7 @@ function excluirLigacao(b) {
         if(p.key === "dor") s = Math.min(10, s + (t.split("?").length - 1) * 0.7);
         scores[p.key] = Math.round(s * 10) / 10;
         detail[p.key] = hits;
+        porques[p.key] = whyFrases(t, p);
       });
       var avg = PARAMS.reduce(function(a, p){ return a + scores[p.key]; }, 0) / PARAMS.length;
 
@@ -1005,7 +1314,7 @@ function excluirLigacao(b) {
       if(!objections.length && t.trim().length >= 40) objections.push({ type: "Nenhuma objeção clara detectada", quote: "", response: "Se o cliente não objetou e mesmo assim não fechou, a objeção ficou escondida. Pergunte direto: \"O que falta para a senhora decidir: o valor, a confiança ou a data do pagamento?\"" });
 
       var alertTxt = alerts.length ? " Atenção: " + alerts.length + (alerts.length === 1 ? " alerta" : " alertas") + " contra o roteiro (" + alerts.map(function(a){ return a.type.toLowerCase(); }).join("; ") + "), que tiram ponto da nota." : "";
-      var analysis = { worked: worked, improve: improve, verdict: "", nextSteps: [], alerts: alerts, versaoResultado: VERSAO_RESULTADO };
+      var analysis = { worked: worked, improve: improve, verdict: "", nextSteps: [], alerts: alerts, why: porques, fonte: "frases", versaoResultado: VERSAO_RESULTADO };
       if(outcome === "fechou"){
         analysis.verdict = "Venda fechada. O que deu certo: " + (worked.length ? worked.slice(0, 2).map(function(w){ return w.split(" — ")[0]; }).join(" e ") : "condução geral da conversa") + "." + alertTxt;
         analysis.nextSteps = ["Mandar o resumo no WhatsApp (kit, valor, forma de pagamento e data de entrega) e só enviar depois do CONFIRMO.", "Conferir endereço completo (número, apartamento, CEP, ponto de referência) e que o próprio cliente vai receber.", "Programar a entrega para a data da aposentadoria ou do salário e ligar 1 dia antes.", "Na mensagem pós-venda: \"Uso embaixo da língua. Não pingar nos olhos.\""];
@@ -1918,10 +2227,7 @@ function excluirLigacao(b) {
           + '<p style="margin:6px 0 0"><strong>Resultado:</strong> ' + (c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar / pensar")) + '</p>'
           + '<p class="hint" style="margin-top:8px">Sem análise detalhada: a transcrição está muito curta para gerar notas e textos de avaliação.</p>';
       }
-      var scoreRows = PARAMS.map(function(p){
-        var v = (c.scores && c.scores[p.key]) || 0, cls = v >= 7 ? "" : (v >= 5 ? "mid" : "low"), w = Math.max(4, v * 10);
-        return '<div class="score-row"><span class="pname">' + esc(p.name) + '</span><span class="bar"><i class="' + cls + '" style="width:' + w + '%"></i></span><span class="pval">' + v.toFixed(1).replace(".", ",") + "</span></div>";
-      }).join("");
+      var scoreRows = scoreRowsHtml(c);
       var workedHtml = (c.analysis && c.analysis.worked && c.analysis.worked.length) ? "<ul class='tight'>" + c.analysis.worked.map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : '<p class="hint">—</p>';
       var improveHtml = (c.analysis && c.analysis.improve && c.analysis.improve.length) ? "<ul class='tight'>" + c.analysis.improve.map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : '<p class="hint">—</p>';
       var nextHtml = (c.analysis && c.analysis.nextSteps && c.analysis.nextSteps.length) ? "<ul class='tight'>" + c.analysis.nextSteps.map(function(w){ return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : "";
@@ -1930,6 +2236,7 @@ function excluirLigacao(b) {
       }).join("") : '<p class="hint">Nenhuma objeção registrada.</p>';
       var resultadoTxt = c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar / pensar");
       return '<h4>Nota geral: ' + c.overall.toFixed(1).replace(".", ",") + ' · Resultado: ' + esc(resultadoTxt) + '</h4>'
+        + '<p style="margin:6px 0 0">' + iaSeloHtml(c) + '</p>'
         + '<h4>Notas por parâmetro</h4>' + scoreRows
         + '<h4>Análise geral</h4><p style="margin:4px 0">' + esc((c.analysis && c.analysis.verdict) || "") + '</p>'
         + '<h4>✅ O que funcionou bem</h4>' + workedHtml
@@ -2165,10 +2472,7 @@ function excluirLigacao(b) {
       var wc = wordCount(c.transcript);
       var scoreRows = shortCall
         ? '<p class="hint" style="margin:0">Notas não geradas: a transcrição tem ' + wc + (wc === 1 ? " palavra" : " palavras") + " — menos que o mínimo de 40 para avaliar a ligação. Grave uma ligação real ou cole a transcrição completa para gerar as notas por parâmetro.</p>"
-        : PARAMS.map(function(p){
-            var v = c.scores[p.key] || 0, cls = v >= 7 ? "" : (v >= 5 ? "mid" : "low"), w = Math.max(4, v * 10);
-            return '<div class="score-row"><span class="pname">' + p.name + '</span><span class="bar"><i class="' + cls + '" style="width:' + w + '%"></i></span><span class="pval">' + v.toFixed(1).replace(".", ",") + "</span></div>";
-          }).join("");
+        : scoreRowsHtml(c);
       var notaPill = shortCall
         ? '<span class="pill pend">Sem nota — transcrição curta</span>'
         : '<span class="pill pend">Nota geral: ' + c.overall.toFixed(1).replace(".", ",") + "</span>";
@@ -2187,7 +2491,7 @@ function excluirLigacao(b) {
       $("callDetail").innerHTML =
         '<div class="row" style="justify-content:space-between"><h3 style="margin:0">' + esc(c.clientName) + '</h3><button type="button" class="btn small ghost" id="btnCloseDlg">✕ Fechar</button></div>'
         + '<p class="hint">' + fmtDate(c.dateISO) + " · duração " + fmtDur(c.durationSec) + (c.clientPhone ? " · " + esc(c.clientPhone) : "") + '</p>'
-        + '<div class="pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">' + outcomePill(c) + notaPill + "</div>"
+        + '<div class="pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">' + outcomePill(c) + notaPill + (shortCall ? "" : iaSeloHtml(c)) + "</div>"
         + topWarns
         + '<div class="card" style="box-shadow:none"><h3>Notas por parâmetro</h3>' + scoreRows + "</div>"
         + '<div class="card" style="box-shadow:none"><h3>Análise geral</h3>' + analysisBody + "</div>"
@@ -2337,13 +2641,504 @@ function excluirLigacao(b) {
       var bestParams = {};
       best.forEach(function(c){ PARAMS.forEach(function(p){ if((c.scores[p.key] || 0) >= 7) bestParams[p.name] = (bestParams[p.name] || 0) + 1; }); });
       var bestList = Object.keys(bestParams).sort(function(a, b){ return bestParams[b] - bestParams[a]; }).slice(0, 4);
-      box.innerHTML =
-        '<div class="card"><h3>📉 Parâmetros mais fracos (média de todas as ligações)</h3>'
+      box.innerHTML = iaRelatorioTela()
+        + '<div class="card"><h3>📉 Parâmetros mais fracos (média de todas as ligações)</h3>'
         + paramAvg.slice(0, 3).map(function(x){ return '<div class="score-row"><span class="pname">' + x.p.name + '</span><span class="bar"><i class="' + (x.avg >= 7 ? "" : (x.avg >= 5 ? "mid" : "low")) + '" style="width:' + Math.max(4, x.avg * 10) + '%"></i></span><span class="pval">' + x.avg.toFixed(1).replace(".", ",") + "</span></div>"; }).join("")
         + '<p class="hint">Treino da semana: focar em <strong>' + paramAvg[0].p.name + "</strong> — " + paramAvg[0].p.desc + "</p></div>"
         + '<div class="card"><h3>🗣️ Objeções mais frequentes</h3>' + (objSorted.length ? "<ul class='tight'>" + objSorted.map(function(k){ return "<li><strong>" + esc(k) + "</strong> — apareceu em " + objCount[k] + " ligação(ões). Roteiro de resposta na análise de cada ligação.</li>"; }).join("") + "</ul>" : '<p class="hint">Nenhuma objeção registrada ainda.</p>') + "</div>"
         + '<div class="card"><h3>🏆 O que as melhores ligações têm em comum</h3>' + (bestList.length ? "<ul class='tight'>" + bestList.map(function(k){ return "<li>" + esc(k) + " forte em " + bestParams[k] + " das " + best.length + " melhores ligações.</li>"; }).join("") + "</ul>" : '<p class="hint">Ainda não há ligações com nota alta o bastante para extrair o padrão.</p>') + "</div>";
     }
+
+    /* ---------------- análise pela IA (Groq, pelo Apps Script) ---------------- */
+    /* A IA (Groq, plano grátis) lê a transcrição e devolve, para cada
+       critério, a nota, o porquê e o trecho que mostra isso; também o que
+       funcionou, o que melhorar, objeções e alertas. O site monta as
+       instruções e o formato da resposta a partir do roteiro (PARAMS,
+       ALERTS, OBJECTIONS); o Apps Script guarda a chave da Groq, esconde
+       números e faz a chamada. A análise por frases continua valendo
+       enquanto a da IA não chega ou quando ela falha. */
+    var IA_VERSAO_PROMPT = 1;
+
+    function iaSistema(){
+      var linhas = [
+        "Você avalia ligações de venda da NervoVision. O vendedor é o Gabriel. Ele liga para pessoas que pediram informação no WhatsApp sobre um suplemento para a visão. Muitos clientes são idosos.",
+        "A transcrição foi feita automaticamente pelo celular: pode ter palavras erradas e frases cortadas, e não diz quem está falando. Deduza pelo contexto quem fala. CPF e telefones aparecem como [número oculto].",
+        "",
+        "O que fazer:",
+        "1. Dê uma nota de 0 a 10 para cada um dos 8 critérios abaixo, olhando só o que o Gabriel fez nesta ligação. 0 a 3: não fez ou fez errado. 4 a 6: fez pela metade. 7 a 8: fez bem. 9 a 10: fez exatamente como o roteiro pede.",
+        "2. Em cada critério, copie em \"trecho\" a fala da transcrição que mostra o que aconteceu, exatamente como está escrita (no máximo uma frase). Se o critério não apareceu, deixe \"trecho\" vazio.",
+        "3. Em \"porque\", explique a nota em 1 ou 2 frases curtas, falando direto com o Gabriel (\"você...\"). Se faltou algo, diga o que faltou e dê um exemplo do que falar.",
+        "4. Em \"alertas\", liste cada vez que o Gabriel fez algo da lista de alertas abaixo, com o trecho e a correção. Cada alerta tira 1 ponto da nota geral: só marque quando estiver claro na transcrição. Se não houve, deixe a lista vazia.",
+        "5. Em \"objecoes\", liste cada objeção que o cliente fez, com o trecho e a resposta que o Gabriel deveria dar (use a resposta do roteiro quando servir; se ele respondeu bem, diga isso). Se não houve, deixe a lista vazia.",
+        "6. Em \"funcionou\", até 4 coisas que o Gabriel fez bem e deve manter. Em \"melhorar\", até 4 coisas para melhorar, da mais importante para a menos importante, cada uma com o que falar no lugar.",
+        "7. Em \"veredito\", 2 ou 3 frases explicando por que a ligação terminou com o resultado registrado.",
+        "8. Em \"proximos\", até 4 próximos passos concretos com este cliente (o que fazer e quando).",
+        "",
+        "Regras:",
+        "- Use só o que está na transcrição. Não invente falas nem fatos.",
+        "- O resultado registrado (Fechou a venda, Ficou de retornar ou Não fechou) vem antes da transcrição. Use-o no veredito e nos próximos passos, mas não mude as notas por causa dele.",
+        "- Se a mensagem disser \"ligação longa\", o meio da conversa foi cortado: não tire ponto pelo que pode ter acontecido no trecho omitido.",
+        "- Escreva em português do Brasil, simples e direto, sem termos técnicos e sem palavras em inglês.",
+        "- Nunca sugira prometer cura ou resultado, inventar desconto ou escassez, ou dizer que o produto não tem contraindicação.",
+        "",
+        "Os 8 critérios (a palavra entre parênteses é a chave usada em \"notas\"):"
+      ];
+      PARAMS.forEach(function(p){ linhas.push("- " + p.name + " (" + p.key + "): " + p.desc); });
+      linhas.push("", "Alertas (atitudes contra o roteiro):");
+      ALERTS.forEach(function(a){ linhas.push("- " + a.type + ". Correção: " + a.fix); });
+      linhas.push("- Falou o preço antes da sondagem. Correção: a ordem do roteiro é sondagem, qualificação do pagamento, valor e só então o preço.");
+      linhas.push("", "Objeções comuns e a resposta do roteiro:");
+      OBJECTIONS.forEach(function(o){ linhas.push("- " + o.type + ": " + o.response); });
+      return linhas.join("\n").slice(0, 12000);
+    }
+
+    /* Formato da resposta (modo strict da Groq: todo objeto fecha com
+       additionalProperties false e lista todas as chaves em required).
+       Em cada critério o trecho e o porquê vêm antes da nota, para a
+       nota sair depois da justificativa. */
+    function iaObjeto(props){
+      var o = { type: "object", properties: {}, required: [], additionalProperties: false };
+      Object.keys(props).forEach(function(k){ o.properties[k] = props[k]; o.required.push(k); });
+      return o;
+    }
+    function iaEsquema(){
+      var txt = { type: "string" }, lista = { type: "array", items: { type: "string" } }, notas = {};
+      PARAMS.forEach(function(p){ notas[p.key] = iaObjeto({ trecho: { type: "string" }, porque: { type: "string" }, nota: { type: "number" } }); });
+      return iaObjeto({
+        notas: iaObjeto(notas),
+        alertas: { type: "array", items: iaObjeto({ tipo: txt, trecho: txt, correcao: txt }) },
+        objecoes: { type: "array", items: iaObjeto({ tipo: txt, trecho: txt, resposta: txt }) },
+        funcionou: lista, melhorar: lista, veredito: txt, proximos: lista
+      });
+    }
+
+    /* Leitura da resposta: nota em número ou texto ("7", "7,5"), limitada
+       a 0–10 com 1 casa. Nota faltando ou que não é número invalida tudo
+       (null): a ligação fica com a análise por frases. */
+    function iaTexto(v, max){
+      if(typeof v !== "string") return "";
+      v = v.trim();
+      return v.length > max ? v.slice(0, max - 1) + "…" : v;
+    }
+    function iaLista(v, max){
+      if(!Array.isArray(v)) return [];
+      return v.map(function(x){ return iaTexto(x, max); }).filter(function(x){ return x; }).slice(0, 6);
+    }
+    function iaItens(v, resposta, nome){
+      /* [{tipo, trecho, <resposta>}] da IA → [{type, quote, <nome>}] do site */
+      var saida = [];
+      (Array.isArray(v) ? v : []).forEach(function(x){
+        if(!x || typeof x !== "object") return;
+        var tipo = iaTexto(x.tipo, 200); if(!tipo) return;
+        var item = { type: tipo, quote: iaTexto(x.trecho, 400) };
+        item[nome] = iaTexto(x[resposta], 600);
+        saida.push(item);
+      });
+      return saida.slice(0, 6);
+    }
+    function iaNota(v){
+      if(typeof v === "string"){
+        if(!/^\s*-?\d+(?:[.,]\d+)?\s*$/.test(v)) return null;
+        v = Number(v.replace(",", "."));
+      }
+      if(typeof v !== "number" || !isFinite(v)) return null;
+      return Math.round(Math.min(10, Math.max(0, v)) * 10) / 10;
+    }
+    function iaParaLigacao(json, longa){
+      if(!json || typeof json !== "object" || Array.isArray(json)) return null;
+      if(!json.notas || typeof json.notas !== "object" || Array.isArray(json.notas)) return null;
+      var scores = {}, porques = {}, soma = 0;
+      for(var i = 0; i < PARAMS.length; i++){
+        var p = PARAMS[i], n = json.notas[p.key];
+        if(!n || typeof n !== "object") return null;
+        var nota = iaNota(n.nota);
+        if(nota === null) return null;
+        scores[p.key] = nota; soma += nota;
+        porques[p.key] = { texto: iaTexto(n.porque, 800), trecho: iaTexto(n.trecho, 400) };
+      }
+      var alerts = iaItens(json.alertas, "correcao", "fix");
+      var avisos = alerts.map(function(a){ return "⚠️ " + a.type + (a.quote ? " (\"" + a.quote + "\")" : "") + " — " + a.fix; });
+      var overall = Math.round(Math.max(0, soma / PARAMS.length - Math.min(4, alerts.length)) * 10) / 10;
+      return {
+        scores: scores, overall: overall, objections: iaItens(json.objecoes, "resposta", "response"),
+        analysis: {
+          worked: iaLista(json.funcionou, 600), improve: avisos.concat(iaLista(json.melhorar, 600)), verdict: iaTexto(json.veredito, 1200),
+          nextSteps: iaLista(json.proximos, 600), alerts: alerts, why: porques, fonte: "ia", longa: !!longa,
+          versaoResultado: VERSAO_RESULTADO, iaEm: new Date().toISOString()
+        }
+      };
+    }
+    /* ---- fila: uma ligação por vez, novas antes das antigas ----
+       Começa sozinha quando o Google está conectado, o aparelho tem a
+       chave de acesso e o Apps Script já é a versão 2 (lida na listagem).
+       Cada resposta decide a espera até o próximo pedido: 60 s depois de
+       uma análise nova (cota da Groq), o tempo pedido pela Groq quando a
+       cota acaba, e para tudo se a chave estiver errada. */
+    var GAS_SERVIDOR_VERSAO = 0; /* versão do Apps Script lida na listagem (0 = ainda não leu) */
+    var IA_CHAVE_LS = "aa_ia_chave";
+    var iaEstado = { rodando: false, timer: null, proximaEm: 0, parada: "", ultimoErro: "", pulados: {}, antigasPausadas: "", feitas: 0 };
+    function iaAgora(){ return Date.now(); }
+    function iaHoje(agora){ var d = new Date(agora); function dd(n){ return (n < 10 ? "0" : "") + n; } return d.getFullYear() + "-" + dd(d.getMonth() + 1) + "-" + dd(d.getDate()); }
+    function iaChave(){ try { return String(localStorage.getItem(IA_CHAVE_LS) || "").trim(); } catch(e){ return ""; } }
+    function iaConfigurada(){ return gasOn() && !!iaChave() && GAS_SERVIDOR_VERSAO >= 2; }
+    function iaAssinatura(c){ return String(c.outcome) + "|" + String(c.transcript); }
+    /* Mesma regra da tela: com menos de 40 palavras a tela não mostra notas,
+       então a IA não é gasta nessa ligação. */
+    function iaTemTexto(c){ return !!c && typeof c.transcript === "string" && !isShortTranscript(c.transcript); }
+    function iaPrecisa(c){
+      return iaTemTexto(c)
+        && !(c.analysis && c.analysis.fonte === "ia") && iaEstado.pulados[c.id] !== iaAssinatura(c);
+    }
+    function iaTempo(c){ var t = new Date(c.dateISO).getTime(); return isNaN(t) ? 0 : t; }
+    function iaTipo(c, agora){ var t = iaTempo(c); return (t && agora - t <= 48 * 3600000) ? "nova" : "antiga"; }
+    function iaProxima(agora){
+      var novas = [], antigas = [];
+      calls.forEach(function(c){ if(iaPrecisa(c)) (iaTipo(c, agora) === "nova" ? novas : antigas).push(c); });
+      function recentes(a, b){ return iaTempo(b) - iaTempo(a); }
+      if(novas.length) return novas.sort(recentes)[0];
+      if(antigas.length && iaEstado.antigasPausadas !== iaHoje(agora)) return antigas.sort(recentes)[0];
+      return null;
+    }
+    function iaAchar(id){ for(var i = 0; i < calls.length; i++){ if(calls[i].id === id) return calls[i]; } return null; }
+    function iaAgendar(ms){
+      if(iaEstado.timer) clearTimeout(iaEstado.timer);
+      iaEstado.proximaEm = iaAgora() + ms;
+      iaEstado.timer = setTimeout(function(){ iaEstado.timer = null; iaRodarFila(); }, ms);
+    }
+    /* Chamado a cada gravação no aparelho (persist): começa a fila se há
+       ligação esperando e nada está agendado nem em andamento. */
+    function iaAvisar(){
+      if(iaEstado.rodando || iaEstado.timer || iaEstado.parada || !iaConfigurada()) return;
+      if(iaProxima(iaAgora())) iaAgendar(2000); else iaTalvezRelatorio();
+    }
+    /* POST ao Apps Script; devolve o JSON ou null (sem rede, resposta que
+       não é JSON ou mais de `ms` sem resposta). */
+    function iaPedir(corpo, ms){
+      var ctrl = (typeof AbortController === "function") ? new AbortController() : null;
+      var opcoes = { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(corpo) };
+      if(ctrl) opcoes.signal = ctrl.signal;
+      return new Promise(function(resolve){
+        var acabou = false;
+        function fim(v){ if(acabou) return; acabou = true; clearTimeout(relogio); resolve(v); }
+        var relogio = setTimeout(function(){ if(ctrl) ctrl.abort(); fim(null); }, ms);
+        fetch(getCfg().gasUrl, opcoes).then(function(r){ return r.json(); }).then(function(j){ fim(j); }, function(){ fim(null); });
+      });
+    }
+    function iaRodarFila(){
+      if(iaEstado.rodando || iaEstado.parada || !iaConfigurada()) return;
+      var agora = iaAgora(), c = iaProxima(agora);
+      if(!c) return;
+      var env = { id: c.id, transcricao: c.transcript, resultado: c.outcome, assinatura: iaAssinatura(c) };
+      iaEstado.rodando = true;
+      iaPedir({ action: "analisar", chave: iaChave(), ligacaoId: c.id, tipo: iaTipo(c, agora), resultado: c.outcome,
+                transcricao: c.transcript, sistema: iaSistema(), esquema: iaEsquema(), versao: IA_VERSAO_PROMPT }, 120000)
+        .then(function(r){
+          var espera;
+          try { espera = iaTratar(r, env); } catch(e){ iaEstado.ultimoErro = "interno"; espera = 300000; }
+          iaEstado.rodando = false;
+          if(espera >= 0){ if(iaProxima(iaAgora())) iaAgendar(espera); else iaTalvezRelatorio(); }
+          iaMostrarStatus();
+        });
+    }
+    /* Aplica a resposta e devolve a espera até o próximo pedido em ms
+       (-1 = fila parada até a chave ser corrigida). */
+    function iaTratar(r, env){
+      if(!r || typeof r !== "object"){ iaEstado.ultimoErro = "rede"; return 120000; }
+      if(r.ok === true){
+        var c = iaAchar(env.id);
+        if(!c || c.transcript !== env.transcricao || c.outcome !== env.resultado) return 5000; /* a ligação mudou: resposta velha */
+        var res = iaParaLigacao(r.analise, r.longa);
+        if(!res){ iaEstado.pulados[env.id] = env.assinatura; iaEstado.ultimoErro = "formato"; return 60000; }
+        c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
+        iaEstado.ultimoErro = ""; iaEstado.feitas++;
+        persist(); gasSaveCall(c, null, true); renderAll();
+        return r.reaproveitada ? 5000 : 60000;
+      }
+      var erro = String(r.erro || "groq");
+      iaEstado.ultimoErro = erro;
+      if(erro === "cota") return Math.min(3600, (Number(r.espera) || 60) + 5) * 1000;
+      if(erro === "limite_antigas"){ iaEstado.antigasPausadas = iaHoje(iaAgora()); return 5000; }
+      if(erro === "chave" || erro === "config" || erro === "groq_chave"){ iaEstado.parada = erro; return -1; }
+      if(erro === "formato" || erro === "grande" || erro === "pedido" || erro === "curta"){ iaEstado.pulados[env.id] = env.assinatura; return 60000; }
+      if(erro === "ocupado") return 30000;
+      return 300000;
+    }
+
+    /* ---- tela: porquê de cada nota, selo e Configurações ---- */
+    /* Barras das notas com o porquê embaixo (IA ou frases). Ligação salva
+       antes do porquê existir: calcula pelas frases na hora. */
+    function scoreRowsHtml(c){
+      var a = c.analysis || {};
+      return PARAMS.map(function(p){
+        var v = Number((c.scores && c.scores[p.key]) || 0) || 0, cls = v >= 7 ? "" : (v >= 5 ? "mid" : "low"), w = Math.max(4, v * 10);
+        var y = (a.why && a.why[p.key]) || (a.fonte === "ia" ? null : whyFrases(c.transcript || "", p));
+        var why = (y && (y.texto || y.trecho))
+          ? '<div class="why">' + (y.texto ? "Por quê: " + esc(y.texto) : "") + (y.trecho ? ' <span class="tr">“' + esc(y.trecho) + "”</span>" : "") + "</div>"
+          : "";
+        return '<div class="score-row"><span class="pname">' + esc(p.name) + '</span><span class="bar"><i class="' + cls + '" style="width:' + w + '%"></i></span><span class="pval">' + v.toFixed(1).replace(".", ",") + "</span>" + why + "</div>";
+      }).join("");
+    }
+    function iaSeloHtml(c){
+      var a = (c && c.analysis) || {};
+      if(a.fonte === "ia") return '<span class="pill ia">Análise da IA</span>' + (a.longa ? ' <span class="pill pend">Ligação longa: a IA leu o início e o fim</span>' : "");
+      return '<span class="pill frases">Análise por frases' + (iaConfigurada() && iaPrecisa(c) ? " — IA pendente" : "") + "</span>";
+    }
+    var IA_MOTIVOS = {
+      chave: "a chave de acesso deste aparelho não confere com a CHAVE_ACESSO do Apps Script; confira e salve de novo",
+      config: "faltam as propriedades GROQ_API_KEY e CHAVE_ACESSO (12 caracteres ou mais) no Apps Script (passo 3)",
+      groq_chave: "a Groq recusou a GROQ_API_KEY; confira a chave ou crie outra (passo 1) e troque no Apps Script",
+      rede: "o Apps Script não respondeu (internet?); tento de novo em 2 minutos",
+      cota: "a cota grátis da Groq acabou por agora; tento de novo sozinha",
+      ocupado: "o Apps Script estava ocupado; tento de novo em 30 segundos",
+      groq: "a Groq não respondeu; tento de novo em 5 minutos",
+      formato: "a IA respondeu fora do formato; essa ligação ficou com a análise por frases",
+      grande: "uma ligação era grande demais para a IA e ficou com a análise por frases",
+      pedido: "o Apps Script recusou um pedido; essa ligação ficou com a análise por frases",
+      curta: "uma transcrição era curta demais para a IA",
+      limite_antigas: "chegou ao limite de 10 ligações antigas por dia; as antigas voltam amanhã",
+      interno: "erro ao mostrar uma análise; tento de novo em 5 minutos"
+    };
+    function iaStatusTexto(){
+      if(!gasOn()) return "Desligada: conecte o Google no passo 2 para usar a IA.";
+      if(!iaChave()) return "Falta a chave de acesso neste aparelho (passo 5).";
+      if(!GAS_SERVIDOR_VERSAO) return "Esperando a leitura da planilha do Google; a IA começa logo depois.";
+      if(GAS_SERVIDOR_VERSAO < 2) return "Atualize o código do Apps Script (passos 2 a 4): o que está no ar ainda não tem a análise por IA.";
+      if(iaEstado.parada) return "Parada: " + (IA_MOTIVOS[iaEstado.parada] || iaEstado.parada) + ". Depois de corrigir, recarregue a página.";
+      var n = iaContagem();
+      var txt = "Ligada: " + n.feitas + " de " + n.total + (n.total === 1 ? " ligação analisada" : " ligações analisadas") + " pela IA; " + n.naFila + " na fila.";
+      if(iaEstado.ultimoErro && IA_MOTIVOS[iaEstado.ultimoErro]) txt += " Último aviso: " + IA_MOTIVOS[iaEstado.ultimoErro] + ".";
+      return txt;
+    }
+    function iaMostrarStatus(){
+      if(typeof document === "undefined") return;
+      var el = document.getElementById("iaStatus");
+      if(el) el.textContent = iaStatusTexto();
+    }
+    /* Botão "Salvar chave neste aparelho" (Configurações, cartão 3). */
+    function iaLigarTela(){
+      var aprend = document.getElementById("learnContent");
+      if(aprend) aprend.addEventListener("click", function(e){ if(e && e.target && e.target.id === "btnIaRelatorio") iaAtualizarRelatorio(true); });
+      var b = document.getElementById("btnSaveIa");
+      if(!b) return;
+      b.addEventListener("click", function(){
+        var campo = document.getElementById("cfgIaChave"), v = String((campo && campo.value) || "").trim();
+        if(v && v.length < 12){ toast("A chave de acesso precisa ter 12 caracteres ou mais (a mesma CHAVE_ACESSO do Apps Script)."); return; }
+        try { if(v) localStorage.setItem(IA_CHAVE_LS, v); else localStorage.removeItem(IA_CHAVE_LS); } catch(e){}
+        if(campo) campo.value = "";
+        iaEstado.parada = "";
+        toast(v ? "Chave de acesso salva neste aparelho." : "Chave de acesso apagada deste aparelho.");
+        iaMostrarStatus();
+        iaAvisar();
+      });
+    }
+    /* ---- relatório geral da IA (aba Aprendizado) ---- */
+    /* A IA escreve o relatório a partir de um resumo das análises (não das
+       transcrições inteiras, para caber na cota). Atualiza sozinho quando a
+       fila termina, no máximo 1 vez por dia e só com 5 análises novas; o
+       botão "Atualizar relatório" força. O relatório fica na aba "Relatorio"
+       da planilha (os dois aparelhos veem o mesmo) e numa cópia neste aparelho. */
+    var IA_RELATORIO_LS = "aa_ia_relatorio";
+    var iaRel = { lido: false, lendo: false, carregando: false, erro: "", erroEm: 0 };
+
+    function iaContagem(){
+      var total = 0, feitas = 0, naFila = 0;
+      calls.forEach(function(c){
+        if(!iaTemTexto(c)) return;
+        total++;
+        if(c.analysis && c.analysis.fonte === "ia") feitas++; else if(iaPrecisa(c)) naFila++;
+      });
+      return { total: total, feitas: feitas, naFila: naFila };
+    }
+    function iaRelatorioSistema(){
+      var linhas = [
+        "Você é supervisor de vendas da NervoVision e treina o vendedor Gabriel. Ele liga para pessoas que pediram informação no WhatsApp sobre um suplemento para a visão. Muitos clientes são idosos.",
+        "Você recebe um resumo das análises que a IA fez das ligações dele: quantas fecharam, a média de cada critério (todas | as que fecharam | as que não fecharam), as objeções dos clientes, os porquês de notas baixas (B, nota até 4) e altas (A, nota 7 ou mais) e as listas do que melhorar e do que funcionou.",
+        "",
+        "Escreva um relatório para o Gabriel, falando direto com ele (\"você...\"):",
+        "1. Em \"maisErra\", até 5 pontos que ele mais erra, do mais importante para o menos importante. Em \"ponto\", um nome curto; em \"porque\", 1 ou 2 frases com a prova tirada do resumo (médias, porquês).",
+        "2. Em \"maisAcerta\", até 5 pontos que ele mais acerta, no mesmo formato.",
+        "3. Em \"comoCorrigir\", até 5 passos práticos para corrigir os erros, cada um com um exemplo do que falar.",
+        "4. Em \"manter\", até 5 coisas que ele deve continuar fazendo.",
+        "5. Em \"vendasDiferenca\", 2 a 4 frases sobre o que as ligações que fecharam têm de diferente das que não fecharam. Se houver menos de 3 ligações que fecharam, diga que ainda há poucas vendas para comparar e fale do que já dá para ver.",
+        "",
+        "Regras:",
+        "- Use só o que está no resumo. Não invente números nem falas.",
+        "- Português do Brasil simples, frases curtas.",
+        "- Nunca sugira prometer cura ou resultado, inventar desconto ou escassez, nem dizer que o produto não tem contraindicação.",
+        "",
+        "Critérios avaliados em cada ligação:"
+      ];
+      PARAMS.forEach(function(p){ linhas.push("- " + p.name + ": " + p.desc); });
+      return linhas.join("\n");
+    }
+    function iaRelatorioEsquema(){
+      var item = { type: "array", items: iaObjeto({ ponto: { type: "string" }, porque: { type: "string" } }) };
+      return iaObjeto({ maisErra: item, maisAcerta: JSON.parse(JSON.stringify(item)),
+        comoCorrigir: { type: "array", items: { type: "string" } }, manter: { type: "array", items: { type: "string" } },
+        vendasDiferenca: { type: "string" } });
+    }
+    function iaComIA(lista){ return (lista || []).filter(function(c){ return c && c.analysis && c.analysis.fonte === "ia" && c.scores; }); }
+    /* Resumo das análises da IA para o relatório: {texto, base} ou null. */
+    function iaResumoRelatorio(lista){
+      var ia = iaComIA(lista).sort(function(a, b){ return iaTempo(b) - iaTempo(a); });
+      if(!ia.length) return null;
+      var fe = ia.filter(function(c){ return c.outcome === "fechou"; }), nf = ia.filter(function(c){ return c.outcome === "nao_fechou"; });
+      var re = ia.filter(function(c){ return c.outcome === "retorno"; });
+      function media(arr, k){
+        if(!arr.length) return "—";
+        var s = arr.reduce(function(t, c){ return t + (Number(c.scores[k]) || 0); }, 0);
+        return (Math.round(s / arr.length * 10) / 10).toFixed(1).replace(".", ",");
+      }
+      var L = ["Ligações analisadas pela IA: " + ia.length + " (fechou: " + fe.length + "; ficou de retornar: " + re.length + "; não fechou: " + nf.length + ").",
+               "", "Média de cada critério (todas | fecharam | não fecharam):"];
+      PARAMS.forEach(function(p){ L.push("- " + p.name + ": " + media(ia, p.key) + " | " + media(fe, p.key) + " | " + media(nf, p.key)); });
+      var obj = {};
+      ia.forEach(function(c){ (c.objections || []).forEach(function(o){ if(o && o.type) obj[o.type] = (obj[o.type] || 0) + 1; }); });
+      var tipos = Object.keys(obj).sort(function(a, b){ return obj[b] - obj[a]; });
+      L.push("", "Objeções dos clientes:");
+      if(!tipos.length) L.push("- nenhuma");
+      tipos.forEach(function(k){ L.push("- " + k + ": " + obj[k]); });
+      L.push("", "Porquês das notas (B = nota até 4; A = nota 7 ou mais):");
+      PARAMS.forEach(function(p){
+        var baixas = [], altas = [];
+        ia.forEach(function(c){
+          var w = c.analysis.why && c.analysis.why[p.key], tx = iaTexto(w && w.texto, 160), v = Number(c.scores[p.key]) || 0;
+          if(!tx) return;
+          if(v <= 4){ if(baixas.length < 3) baixas.push(tx); }
+          else if(v >= 7 && altas.length < 2) altas.push(tx);
+        });
+        if(!baixas.length && !altas.length) return;
+        L.push(p.name + ":");
+        baixas.forEach(function(t){ L.push("  B: " + t); });
+        altas.forEach(function(t){ L.push("  A: " + t); });
+      });
+      var mel = [], fun = [];
+      ia.forEach(function(c){
+        (c.analysis.improve || []).forEach(function(t){ t = iaTexto(t, 160); if(t && mel.length < 15) mel.push(t); });
+        (c.analysis.worked || []).forEach(function(t){ t = iaTexto(t, 160); if(t && fun.length < 15) fun.push(t); });
+      });
+      L.push("", "O que melhorar (mais recentes):");
+      mel.forEach(function(t){ L.push("- " + t); });
+      L.push("", "O que funcionou (mais recentes):");
+      fun.forEach(function(t){ L.push("- " + t); });
+      var texto = L.join("\n");
+      if(texto.length > 9000){ texto = texto.slice(0, 9000); texto = texto.slice(0, texto.lastIndexOf("\n")); }
+      return { texto: texto, base: ia.length };
+    }
+    /* Relatório automático: 5 análises novas desde o guardado e nenhum de hoje. */
+    function iaPrecisaRelatorio(g, n, hoje){
+      var base = g ? (Number(g.base) || 0) : 0;
+      if(n - base < 5) return false;
+      return !(g && g.data && iaHoje(new Date(g.data).getTime()) === hoje);
+    }
+    function iaRelatorioLimpo(r){
+      if(!r || typeof r !== "object" || Array.isArray(r)) return null;
+      function pontos(v){
+        return (Array.isArray(v) ? v : []).filter(function(x){ return x && typeof x === "object" && iaTexto(x.ponto, 200); }).slice(0, 6)
+          .map(function(x){ return { ponto: iaTexto(x.ponto, 200), porque: iaTexto(x.porque, 600) }; });
+      }
+      var limpo = { maisErra: pontos(r.maisErra), maisAcerta: pontos(r.maisAcerta), comoCorrigir: iaLista(r.comoCorrigir, 600),
+        manter: iaLista(r.manter, 600), vendasDiferenca: iaTexto(r.vendasDiferenca, 1200) };
+      return (limpo.maisErra.length || limpo.maisAcerta.length || limpo.comoCorrigir.length || limpo.manter.length || limpo.vendasDiferenca) ? limpo : null;
+    }
+    function iaRelatorioGuardado(){
+      var g;
+      try { g = JSON.parse(localStorage.getItem(IA_RELATORIO_LS) || "null"); } catch(e){ return null; }
+      return (g && typeof g === "object" && g.relatorio && typeof g.relatorio === "object") ? g : null;
+    }
+    function iaRelatorioGuardar(g){ try { localStorage.setItem(IA_RELATORIO_LS, JSON.stringify(g)); } catch(e){} }
+    function iaDataHora(iso){
+      var d = new Date(iso); if(isNaN(d.getTime())) return "";
+      function dd(n){ return (n < 10 ? "0" : "") + n; }
+      return dd(d.getDate()) + "/" + dd(d.getMonth() + 1) + "/" + d.getFullYear() + " às " + dd(d.getHours()) + ":" + dd(d.getMinutes());
+    }
+    /* Conteúdo do cartão do relatório. g = guardado (ou null); n = análises da
+       IA agora; m = ligações com texto agora. */
+    function iaRelatorioHtml(g, n, m){
+      function lista(arr, fn){ return (Array.isArray(arr) && arr.length) ? "<ul class='tight'>" + arr.map(function(x){ return "<li>" + fn(x) + "</li>"; }).join("") + "</ul>" : '<p class="hint">—</p>'; }
+      function ponto(x){ return "<strong>" + esc(x && x.ponto) + "</strong>" + (x && x.porque ? " — " + esc(x.porque) : ""); }
+      var h = '<div class="card"><h3>🤖 Relatório geral da IA</h3>';
+      if(!g){
+        h += '<p class="hint" style="margin-top:0">' + (n < 5
+          ? "O relatório aparece quando houver 5 ligações analisadas pela IA (agora: " + n + ")."
+          : "O relatório ainda não foi gerado. Ele sai sozinho quando a fila da IA terminar, ou pelo botão abaixo.") + "</p>";
+      } else {
+        var r = g.relatorio;
+        h += "<h4>❌ O que o Gabriel mais erra</h4>" + lista(r.maisErra, ponto)
+          + "<h4>✅ O que mais acerta</h4>" + lista(r.maisAcerta, ponto)
+          + "<h4>🔧 Como corrigir</h4>" + lista(r.comoCorrigir, esc)
+          + "<h4>📌 O que manter</h4>" + lista(r.manter, esc)
+          + "<h4>💰 O que as vendas fechadas têm de diferente</h4><p style=\"margin:4px 0\">" + (r.vendasDiferenca ? esc(r.vendasDiferenca) : "—") + "</p>";
+        var novas = n - (Number(g.base) || 0);
+        h += '<p class="hint">Baseado em ' + (Number(g.base) || 0) + " de " + (Number(g.total) || 0) + " ligações (só as analisadas pela IA) · atualizado em " + iaDataHora(g.data)
+          + (novas > 0 ? " · " + novas + (novas === 1 ? " análise nova" : " análises novas") + " desde então" : "") + "</p>";
+      }
+      if(iaRel.carregando) h += '<p class="hint" role="status">Gerando o relatório com a IA… pode levar até 1 minuto.</p>';
+      else if(iaRel.erro) h += '<p class="hint" role="status">Não deu para atualizar agora: ' + esc(IA_MOTIVOS[iaRel.erro] || iaRel.erro) + ".</p>";
+      if(g || n > 0) h += '<div class="row" style="margin-top:10px"><button type="button" class="btn small" id="btnIaRelatorio"' + (iaRel.carregando ? " disabled" : "") + ">Atualizar relatório</button></div>";
+      return h + "</div>";
+    }
+    function iaRelatorioInterno(){
+      var g = iaRelatorioGuardado();
+      if(!iaConfigurada() && !g) return '<div class="card"><h3>🤖 Relatório geral da IA</h3><p class="hint" style="margin-top:0">Ligue a análise por IA em Configurações (cartão 3) para ver aqui o que o Gabriel mais erra, o que mais acerta e como melhorar.</p></div>';
+      var cont = iaContagem();
+      return iaRelatorioHtml(g, cont.feitas, cont.total);
+    }
+    /* Topo da aba Aprendizado (renderLearn). */
+    function iaRelatorioTela(){ return '<div id="iaRelatorioCaixa">' + iaRelatorioInterno() + "</div>"; }
+    function iaMostrarRelatorio(){
+      if(typeof document === "undefined") return;
+      var el = document.getElementById("iaRelatorioCaixa");
+      if(el) el.innerHTML = iaRelatorioInterno();
+    }
+    /* Pede o relatório à IA. forcar = botão (ignora a regra do automático). */
+    function iaAtualizarRelatorio(forcar){
+      if(forcar && !iaConfigurada()){ toast("Ligue a análise por IA em Configurações (cartão 3) para gerar o relatório."); return false; }
+      if(iaRel.carregando || iaRel.lendo || !iaConfigurada()) return false;
+      if(!forcar && (iaEstado.rodando || (iaRel.erroEm && iaAgora() - iaRel.erroEm < 1800000))) return false;
+      var resumo = iaResumoRelatorio(calls);
+      if(!resumo){ if(forcar) toast("Ainda não há ligação analisada pela IA para montar o relatório."); return false; }
+      if(!forcar && !iaPrecisaRelatorio(iaRelatorioGuardado(), resumo.base, iaHoje(iaAgora()))) return false;
+      var total = iaContagem().total;
+      iaRel.carregando = true; iaRel.erro = "";
+      iaMostrarRelatorio();
+      iaPedir({ action: "gerarRelatorio", chave: iaChave(), sistema: iaRelatorioSistema(), esquema: iaRelatorioEsquema(),
+                texto: resumo.texto, base: resumo.base, total: total }, 120000)
+        .then(function(r){
+          iaRel.carregando = false;
+          var rel = (r && r.ok) ? iaRelatorioLimpo(r.relatorio) : null;
+          if(rel){
+            iaRelatorioGuardar({ relatorio: rel, data: String(r.data || new Date(iaAgora()).toISOString()), base: Number(r.base) || resumo.base, total: Number(r.total) || total });
+            iaRel.erro = ""; iaRel.erroEm = 0;
+          } else {
+            iaRel.erro = (r && r.erro) ? String(r.erro) : ((r && r.ok) ? "formato" : "rede");
+            iaRel.erroEm = iaAgora();
+          }
+          iaMostrarRelatorio();
+        });
+      return true;
+    }
+    /* Uma vez por abertura do site: traz o relatório da planilha, se for mais novo. */
+    function iaLerRelatorio(){
+      iaRel.lido = true; iaRel.lendo = true;
+      return iaPedir({ action: "lerRelatorio", chave: iaChave() }, 60000).then(function(r){
+        iaRel.lendo = false;
+        var rel = (r && r.ok) ? iaRelatorioLimpo(r.relatorio) : null;
+        var g = iaRelatorioGuardado();
+        if(rel && r.data && !(g && g.data && String(g.data) >= String(r.data))){
+          iaRelatorioGuardar({ relatorio: rel, data: String(r.data), base: Number(r.base) || 0, total: Number(r.total) || 0 });
+          iaMostrarRelatorio();
+        }
+      });
+    }
+    /* Chamado quando a fila da IA está vazia. Com menos de 5 análises da IA
+       não há relatório automático para ler nem gerar (o botão continua valendo). */
+    function iaTalvezRelatorio(){
+      if(!iaConfigurada() || iaEstado.rodando || iaRel.carregando || iaRel.lendo || iaComIA(calls).length < 5) return;
+      if(!iaRel.lido){ iaLerRelatorio().then(function(){ iaAtualizarRelatorio(false); }); return; }
+      iaAtualizarRelatorio(false);
+    }
+    /* ---- fim da análise pela IA ---- */
 
     /* ---------------- configurações / backup ---------------- */
     function renderConfig(){
@@ -2356,6 +3151,7 @@ function excluirLigacao(b) {
       if(qSel) qSel.value = getWhisperChoice();
       var qs = $("qualityStatus");
       if(qs) qs.textContent = whisperDiagText();
+      iaMostrarStatus();
     }
     $("cfgQuality").addEventListener("change", function(){
       var q = (this.value === "auto" || isWhisperQuality(this.value)) ? this.value : "auto";
@@ -2421,7 +3217,7 @@ function excluirLigacao(b) {
        salvo. Ao publicar uma versão nova, some 1 ao número abaixo
        (1, 2, 3...): é ele que faz o aviso aparecer em quem está com a aba
        aberta, e aparece no rodapé e em Configurações como "Versão N". */
-    var APP_VERSION = "1";
+    var APP_VERSION = "2";
     var UPDATE_CHECK_MS = 10 * 60 * 1000, updateLastCheck = 0;
     function parseAppVersion(html){ var m = /var APP_VERSION = "(\d[^"]*)"/.exec(html || ""); return m ? m[1] : null; }
     function appVersionLabel(){ return "Versão " + APP_VERSION; }
@@ -2451,6 +3247,7 @@ function excluirLigacao(b) {
     /* ---------------- boot ---------------- */
     function renderAll(){ fillFilters(); renderList(); renderDashboard(); renderLearn(); renderConfig(); refreshSyncBadge(); }
     stampDraftDate();
+    iaLigarTela();
     renderAll();
     syncFromGoogle();
     if(!gasOn()) autoCheckSavedCalls();
