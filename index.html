@@ -3217,7 +3217,7 @@ function testarIA() {
        salvo. Ao publicar uma versão nova, some 1 ao número abaixo
        (1, 2, 3...): é ele que faz o aviso aparecer em quem está com a aba
        aberta, e aparece no rodapé e em Configurações como "Versão N". */
-    var APP_VERSION = "1";
+    var APP_VERSION = "2";
     var UPDATE_CHECK_MS = 10 * 60 * 1000, updateLastCheck = 0;
     function parseAppVersion(html){ var m = /var APP_VERSION = "(\d[^"]*)"/.exec(html || ""); return m ? m[1] : null; }
     function appVersionLabel(){ return "Versão " + APP_VERSION; }
