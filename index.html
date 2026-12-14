@@ -98,6 +98,11 @@
       @media (prefers-reduced-motion: reduce){ .rec-btn.recording{ animation:none; } }
       .rec-timer{ font:800 2rem "Archivo",sans-serif; font-variant-numeric:tabular-nums; }
       .rec-status{ color:var(--muted); font-weight:600; }
+      .rec-fonte{ border:1px solid var(--line, #ddd); border-radius:10px; padding:10px 14px 12px; margin:0 auto 18px; max-width:560px; text-align:left; }
+      .rec-fonte legend{ font-weight:700; padding:0 4px; }
+      .rec-fonte label{ display:flex; gap:8px; align-items:flex-start; margin:8px 0 0; cursor:pointer; }
+      .rec-fonte input{ margin-top:4px; min-width:18px; min-height:18px; }
+      .rec-fonte .hint{ margin:8px 0 0; }
       .live-transcript{ text-align:left; background:var(--surface2); border:1px dashed var(--line); border-radius:10px;
         padding:12px 14px; min-height:64px; margin-top:14px; white-space:pre-wrap; font-size:.95rem; }
       .rec-controls{ display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:16px; }
@@ -245,9 +250,15 @@
         <!-- ============ GRAVAR ============ -->
         <section class="view active" id="view-gravar">
           <h2>Gravar a ligação</h2>
-          <p class="sub">Aperte gravar antes de ligar, coloque o celular no <strong>viva-voz</strong> perto do microfone e fale normalmente. Ao parar, o site transcreve o <strong>áudio gravado</strong> automaticamente, aqui mesmo no aparelho, e a transcrição aparece no formulário antes de salvar.</p>
+          <p class="sub">Escolha onde está a ligação, aperte gravar antes de ligar e fale normalmente. A gravação precisa ter as <strong>duas vozes</strong>: a do Gabriel e a do cliente. Ao parar, o site transcreve o <strong>áudio gravado</strong> automaticamente, aqui mesmo no aparelho, e a transcrição aparece no formulário antes de salvar.</p>
 
           <div class="card rec-zone">
+            <fieldset class="rec-fonte" id="recFonte">
+              <legend>Onde está a ligação?</legend>
+              <label id="recFontePcLabel"><input type="radio" name="recFonte" value="pc" id="recFontePc" /><span><strong>No computador</strong> (WhatsApp Web ou WhatsApp do computador): grava o microfone e o som do computador, onde sai a voz do cliente.</span></label>
+              <label><input type="radio" name="recFonte" value="cel" id="recFonteCel" /><span><strong>Em outro celular, no viva-voz</strong>, perto deste aparelho: grava só o microfone, que ouve o alto-falante do celular.</span></label>
+              <p class="hint" id="recFonteHint"></p>
+            </fieldset>
             <div class="rec-timer" id="recTimer">00:00</div>
             <button type="button" class="rec-btn idle" id="btnRecord" aria-label="Iniciar ou parar a gravação">
               <span class="mic" aria-hidden="true">🎙️</span><span id="recBtnLabel">GRAVAR</span>
@@ -1383,8 +1394,70 @@ function testarIA() {
        o campo de transcrição continua editável e salvar/analisar NUNCA é
        bloqueado — a análise usa o texto que estiver no campo. */
     var mediaRecorder = null, audioChunks = [], recStream = null;
+    /* Voz do cliente (Versão 7). Antes, o site gravava só o microfone, com o
+       cancelamento de eco e a supressão de ruído do navegador ligados: a voz
+       do cliente que sai pelo alto-falante era tratada como eco e apagada, e a
+       que sai no fone de ouvido nunca chegava ao microfone. Agora:
+       - "No computador": grava o microfone + o som do computador
+         (getDisplayMedia com áudio do sistema) e mistura os dois numa trilha;
+       - "Em outro celular": grava o microfone sem cancelamento de eco, sem
+         supressão de ruído e sem ganho automático, para não apagar a voz que
+         vem do viva-voz.
+       Um celular não deixa o navegador ouvir uma ligação feita nele mesmo. */
+    var recSysStream = null, recMixCtx = null, recComSistema = false;
+    var MIC_SEM_FILTRO = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    function podeSomDoComputador(){ return !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ""); }
+    function recFonteAtual(){ var el = document.querySelector('input[name="recFonte"]:checked'); return el ? el.value : "cel"; }
+    function recFonteHintUpdate(){
+      var pc = recFonteAtual() === "pc";
+      $("recFonteHint").textContent = pc
+        ? "Ao apertar Gravar, o navegador pergunta o que compartilhar: escolha \"Tela inteira\" e ligue \"Compartilhar áudio do sistema\". Só o som é gravado; a imagem da tela não é guardada."
+        : "Use dois aparelhos: a ligação num celular, no viva-voz, e este site em outro aparelho perto dele. Se a ligação e o site estiverem no mesmo celular, só a voz do Gabriel é gravada: o celular não deixa o navegador ouvir a ligação.";
+    }
+    function recFonteInit(){
+      var pcOk = podeSomDoComputador();
+      $("recFontePcLabel").hidden = !pcOk;
+      var salvo = null; try { salvo = localStorage.getItem("aa_rec_fonte"); } catch(e){}
+      var v = (salvo === "pc" || salvo === "cel") ? salvo : (pcOk ? "pc" : "cel");
+      if(v === "pc" && !pcOk) v = "cel";
+      $(v === "pc" ? "recFontePc" : "recFonteCel").checked = true;
+      recFonteHintUpdate();
+      document.querySelectorAll('input[name="recFonte"]').forEach(function(el){
+        el.addEventListener("change", function(){ try { localStorage.setItem("aa_rec_fonte", recFonteAtual()); } catch(e){} recFonteHintUpdate(); });
+      });
+    }
+    function recLiberarFontes(){
+      [recStream, recSysStream].forEach(function(s){ if(s) s.getTracks().forEach(function(t){ try { t.stop(); } catch(e){} }); });
+      recStream = null; recSysStream = null;
+      if(recMixCtx){ try { recMixCtx.close(); } catch(e){} recMixCtx = null; }
+    }
+    /* Pede o som do computador (precisa vir direto do clique em Gravar). */
+    function pedirSomDoComputador(){
+      return navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false },
+        systemAudio: "include", windowAudio: "system", selfBrowserSurface: "exclude", surfaceSwitching: "exclude"
+      }).then(function(s){
+        if(!s.getAudioTracks().length){
+          s.getTracks().forEach(function(t){ t.stop(); });
+          var e = new Error("sem-audio-sistema"); e.semAudio = true; throw e;
+        }
+        return s;
+      });
+    }
+    /* Junta microfone + som do computador numa trilha só para o MediaRecorder. */
+    function misturar(mic, sys){
+      var AC = window.AudioContext || window.webkitAudioContext;
+      recMixCtx = new AC();
+      var dest = recMixCtx.createMediaStreamDestination();
+      recMixCtx.createMediaStreamSource(mic).connect(dest);
+      recMixCtx.createMediaStreamSource(new MediaStream(sys.getAudioTracks())).connect(dest);
+      if(recMixCtx.state === "suspended"){ try { recMixCtx.resume(); } catch(e){} }
+      return dest.stream;
+    }
     var recognition = null, finalTranscript = "", pendingBlob = null, pendingDuration = 0;
     var recState = "idle"; /* idle | recording | paused */
+    var recStarting = false;
     var recElapsedMs = 0, recSegStart = 0, recTimerInt = null;
     var draftAutoText = ""; /* último texto colocado no campo pela automação */
     var whisperText = "";
@@ -1407,7 +1480,8 @@ function testarIA() {
       $("btnPause").disabled = !canPause;
       $("btnResume").disabled = !pau;
       $("btnStop").disabled = recState === "idle";
-      $("recStatus").textContent = rec ? "🔴 Gravando… fale com o viva-voz ligado"
+      document.querySelectorAll('input[name="recFonte"]').forEach(function(el){ el.disabled = recState !== "idle"; });
+      $("recStatus").textContent = rec ? (recComSistema ? "🔴 Gravando o microfone e o som do computador" : "🔴 Gravando… deixe o celular no viva-voz perto do microfone")
         : pau ? "⏸ Gravação pausada — o áudio já gravado está guardado"
         : "Pronto para gravar";
       if(rec && mediaRecorder && typeof mediaRecorder.pause !== "function")
@@ -1431,8 +1505,28 @@ function testarIA() {
     }
     function startRecording(){
       if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ toast("Este navegador não libera o microfone. Use o Chrome ou envie uma gravação pronta."); return; }
-      navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream){
-        recStream = stream; audioChunks = []; finalTranscript = ""; pendingBlob = null; draftAutoText = ""; whisperText = ""; draftSeq++;
+      if(recStarting) return;
+      recStarting = true;
+      var comSistema = recFonteAtual() === "pc" && podeSomDoComputador();
+      var pSys = comSistema ? pedirSomDoComputador() : Promise.resolve(null);
+      pSys.then(function(sys){
+        recSysStream = sys;
+        return navigator.mediaDevices.getUserMedia({ audio: MIC_SEM_FILTRO }).catch(function(err){
+          if(sys) sys.getTracks().forEach(function(t){ t.stop(); });
+          recSysStream = null;
+          err.microfone = true; throw err;
+        });
+      }).then(function(mic){
+        recStarting = false;
+        recStream = mic;
+        recComSistema = !!recSysStream;
+        var stream = recSysStream ? misturar(mic, recSysStream) : mic;
+        if(recSysStream){
+          recSysStream.getAudioTracks()[0].addEventListener("ended", function(){
+            if(recState !== "idle"){ toast("O compartilhamento do som do computador parou: a voz do cliente deixou de ser gravada. Pare e grave de novo."); $("recStatus").textContent = "⚠️ Som do computador parou — a voz do cliente não está sendo gravada"; }
+          });
+        }
+        audioChunks = []; finalTranscript = ""; pendingBlob = null; draftAutoText = ""; whisperText = ""; draftSeq++;
         $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true;
         var mime = "";
         if(window.MediaRecorder){
@@ -1448,7 +1542,18 @@ function testarIA() {
         recTimerInt = setInterval(function(){ $("recTimer").textContent = fmtDur(recElapsedNow() / 1000); }, 500);
         $("liveTranscript").textContent = "Ouvindo…";
         startRecognition(); setRecUI();
-      }).catch(function(){ toast("Microfone não autorizado. Libere o microfone nas configurações do navegador e tente de novo."); });
+      }).catch(function(err){
+        recStarting = false;
+        recLiberarFontes();
+        if(err && err.semAudio){
+          toast("O som do computador não veio. Aperte Gravar de novo, escolha \"Tela inteira\" e ligue \"Compartilhar áudio do sistema\".");
+          $("recStatus").textContent = "⚠️ Faltou ligar \"Compartilhar áudio do sistema\" — sem ele a voz do cliente não é gravada";
+        } else if(err && err.microfone){
+          toast("Microfone não autorizado. Libere o microfone nas configurações do navegador e tente de novo.");
+        } else {
+          toast("Compartilhamento do som do computador cancelado. Para gravar a voz do cliente, aperte Gravar e escolha \"Tela inteira\" com \"Compartilhar áudio do sistema\".");
+        }
+      });
     }
     function pauseRecording(){
       if(recState !== "recording") return;
@@ -1473,7 +1578,7 @@ function testarIA() {
       if(recognition){ try { recognition.stop(); } catch(e){} recognition = null; }
       if(mediaRecorder && mediaRecorder.state !== "inactive"){ mediaRecorder.stop(); }
       else finishRecording();
-      if(recStream){ recStream.getTracks().forEach(function(t){ t.stop(); }); recStream = null; }
+      recLiberarFontes();
       setRecUI();
     }
     function finishRecording(){
@@ -1932,6 +2037,7 @@ function testarIA() {
       toast("Ligação pronta — confira os dados abaixo e salve para gerar a análise.");
     }
     $("btnRecord").addEventListener("click", function(){ recState === "idle" ? startRecording() : stopRecording(); });
+    recFonteInit();
     $("btnPause").addEventListener("click", pauseRecording);
     $("btnResume").addEventListener("click", resumeRecording);
     $("btnStop").addEventListener("click", stopRecording);
@@ -3264,7 +3370,7 @@ function testarIA() {
        salvo. Ao publicar uma versão nova, some 1 ao número abaixo
        (1, 2, 3...): é ele que faz o aviso aparecer em quem está com a aba
        aberta, e aparece no rodapé e em Configurações como "Versão N". */
-    var APP_VERSION = "6";
+    var APP_VERSION = "7";
     var UPDATE_CHECK_MS = 10 * 60 * 1000, updateLastCheck = 0;
     function parseAppVersion(html){ var m = /var APP_VERSION = "(\d[^"]*)"/.exec(html || ""); return m ? m[1] : null; }
     function appVersionLabel(){ return "Versão " + APP_VERSION; }
