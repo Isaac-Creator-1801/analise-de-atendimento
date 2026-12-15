@@ -438,6 +438,7 @@ function doPost(e) {
   if (b.action === "salvarAudio")    return saida_(salvarAudio(b));
   if (b.action === "excluirLigacao") return saida_(excluirLigacao(b));
   if (b.action === "analisar")       return saida_(analisar_(b));
+  if (b.action === "transcrever")    return saida_(transcrever_(b));
   if (b.action === "gerarRelatorio") return saida_(gerarRelatorio_(b));
   if (b.action === "lerRelatorio")   return saida_(lerRelatorio_(b));
   if (!b.action || b.action === "salvarLigacao") return saida_(salvarLigacao(b));
@@ -527,7 +528,7 @@ function excluirLigacao(b) {
    Opcional: GROQ_MODELO (padrão: openai/gpt-oss-120b).
    O site manda as instruções e o formato da resposta; aqui o pedido é
    conferido, os números longos são escondidos e a Groq é chamada. */
-var VERSAO_SERVIDOR = 2;
+var VERSAO_SERVIDOR = 3;
 var ABA_IA = "AnalisesIA";
 var CAB_IA = ["id", "hash", "resultado", "data", "analise", "longa"];
 var ABA_RELATORIO = "Relatorio";
@@ -612,7 +613,7 @@ function chamarGroq_(cfg, sistema, usuario, esquema) {
     var json = JSON.parse(dados.choices[0].message.content);
     if (!objeto_(json)) return { ok: false, erro: "formato" };
     var limites = {};
-    ["x-ratelimit-limit-tokens", "x-ratelimit-limit-requests", "x-ratelimit-remaining-tokens", "x-ratelimit-remaining-requests"]
+    ["x-ratelimit-limit-tokens", "x-ratelimit-limit-requests", "x-ratelimit-remaining-tokens", "x-ratelimit-remaining-requests", "x-ratelimit-reset-tokens"]
       .forEach(function (k) { limites[k] = cabecalho_(resp, k); });
     return { ok: true, json: json, uso: dados.usage || null, limites: limites };
   } catch (err) {
@@ -704,7 +705,80 @@ function analisarComTrava_(b, cfg, tipo) {
   if (achado) sh.getRange(achado.linha, 1, 1, linha.length).setValues([linha]);
   else sh.appendRow(linha);
   if (tipo === "antiga") somarAntiga_(props);
-  return { ok: true, analise: r.json, longa: curto.longa, reaproveitada: false };
+  return { ok: true, analise: r.json, longa: curto.longa, reaproveitada: false, aguardar: esperaIA_(r.limites) };
+}
+
+/* Espera (ms) até a próxima análise, pelos limites que a Groq devolve.
+   Antes o site esperava sempre 60 s. Agora: sobrou cota de tokens no
+   minuto (6000 ou mais) = 2 s; senão, o tempo que a Groq diz faltar
+   para repor os tokens + 1 s. Sem os cabeçalhos, 60 s como antes.
+   Nunca menos de 2 s nem mais de 2 minutos. */
+var SOBRA_TOKENS_IA = 6000;
+function duracaoMs_(s) {
+  var re = /(\d+(?:\.\d+)?)(ms|h|m|s)/g, x, ms = 0, achou = false;
+  while ((x = re.exec(String(s || ""))) !== null) {
+    achou = true;
+    var n = Number(x[1]);
+    ms += x[2] === "h" ? n * 3600000 : x[2] === "m" ? n * 60000 : x[2] === "s" ? n * 1000 : n;
+  }
+  return achou ? Math.round(ms) : null;
+}
+function esperaIA_(limites) {
+  if (!limites) return 60000;
+  var sobra = Number(limites["x-ratelimit-remaining-tokens"]);
+  var repor = duracaoMs_(limites["x-ratelimit-reset-tokens"]);
+  if (String(limites["x-ratelimit-remaining-tokens"] || "") === "" || isNaN(sobra)) return 60000;
+  if (sobra &gt;= SOBRA_TOKENS_IA) return 2000;
+  if (repor === null) return 60000;
+  return Math.max(2000, Math.min(120000, repor + 1000));
+}
+
+/* Transcrição na nuvem (Versão 3 do servidor): o site manda o áudio da
+   ligação e a Groq transcreve com o whisper-large-v3-turbo, que é bem
+   mais preciso em português que os modelos que rodam no aparelho e
+   leva poucos segundos (a Groq informa ~216 vezes mais rápido que o
+   tempo do áudio). Usa a mesma chave da Groq e a mesma chave de
+   acesso da análise. O áudio não é guardado aqui (o Drive continua
+   recebendo pelo salvarLigacao). Limite da Groq no plano grátis:
+   arquivo de até 25 MB. */
+var GROQ_URL_AUDIO = "https://api.groq.com/openai/v1/audio/transcriptions";
+var GROQ_MODELO_AUDIO = "whisper-large-v3-turbo";
+var MAX_AUDIO_BYTES = 24 * 1024 * 1024;
+var EXT_AUDIO = { "audio/webm": "webm", "video/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "video/mp4": "mp4",
+  "audio/x-m4a": "m4a", "audio/m4a": "m4a", "audio/aac": "m4a", "audio/mpeg": "mp3", "audio/mp3": "mp3",
+  "audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav", "audio/flac": "flac", "audio/x-flac": "flac" };
+var DICA_AUDIO = "Ligação de vendas em português do Brasil entre o vendedor Gabriel e um cliente. " +
+  "Produto NervoVision, sublingual. Pagamento na entrega, frete, CEP, CPF, Pix.";
+function transcrever_(b) {
+  var cfg = iaConfig_();
+  var negado = iaAutorizar_(b, cfg);
+  if (negado) return negado;
+  if (typeof b.audioBase64 !== "string" || !b.audioBase64.length) return { ok: false, erro: "pedido" };
+  var mime = String(b.audioMime || "").split(";")[0].trim().toLowerCase();
+  if (!tem_(EXT_AUDIO, mime)) return { ok: false, erro: "formato_audio" };
+  var bytes;
+  try { bytes = Utilities.base64Decode(b.audioBase64); } catch (err) { return { ok: false, erro: "pedido" }; }
+  if (bytes.length &gt; MAX_AUDIO_BYTES) return { ok: false, erro: "grande" };
+  var arquivo = Utilities.newBlob(bytes, mime, "ligacao." + EXT_AUDIO[mime]);
+  var resp;
+  try {
+    resp = UrlFetchApp.fetch(GROQ_URL_AUDIO, { method: "post", headers: { Authorization: "Bearer " + cfg.groq },
+      payload: { file: arquivo, model: GROQ_MODELO_AUDIO, language: "pt", response_format: "json", temperature: "0", prompt: DICA_AUDIO },
+      muteHttpExceptions: true });
+  } catch (err) {
+    return { ok: false, erro: "groq" };
+  }
+  var status = resp.getResponseCode();
+  if (status === 429) return { ok: false, erro: "cota", espera: Number(cabecalho_(resp, "retry-after")) || 60 };
+  if (status === 401 || status === 403) return { ok: false, erro: "groq_chave" };
+  if (status === 413) return { ok: false, erro: "grande" };
+  if (status !== 200) return { ok: false, erro: "groq", status: status };
+  try {
+    var dados = JSON.parse(resp.getContentText());
+    return { ok: true, texto: String(dados.text || "").trim() };
+  } catch (err) {
+    return { ok: false, erro: "formato" };
+  }
 }
 /* Relatório geral: o site manda o resumo das análises da IA; a resposta
    fica guardada na aba Relatorio (só o último) para os dois aparelhos. */
@@ -817,7 +891,8 @@ function testarIA() {
           <div class="card">
             <h3>Qualidade da transcrição</h3>
             <p class="hint" style="margin-top:0">Escolha o modelo que transcreve o áudio das ligações aqui no aparelho. Os modelos maiores entendem o português melhor, mas usam muito mais memória: o “Mais precisa” passou de 5 GB numa ligação de 3 minutos e trava notebooks comuns (a tela congela e o Chrome mostra “Página sem resposta”). Na opção “Automática”, o site usa a “Equilibrada” e passa para a “Rápida” em aparelhos com pouca memória. Na primeira vez o modelo é baixado da internet; depois fica guardado no aparelho. A escolha fica salva neste aparelho e vale tanto para a transcrição ao parar de gravar quanto para o botão “Transcrever agora” das ligações já salvas.</p>
-            <label class="f" for="cfgQuality">Modelo de transcrição</label>
+            <label class="f" style="display:flex;gap:8px;align-items:flex-start;font-weight:600"><input type="checkbox" id="cfgNuvem" style="width:auto;margin-top:3px" /> <span>Transcrever na nuvem (Groq) — recomendado: leva segundos em vez de minutos e entende melhor o português. O áudio da ligação vai para a Groq só para ser transcrito; se a nuvem falhar, transcreve aqui no aparelho com o modelo abaixo.</span></label>
+            <label class="f" for="cfgQuality">Modelo de transcrição no aparelho (reserva)</label>
             <select id="cfgQuality">
               <option value="auto">Automática — recomendada (escolhe pela memória do aparelho)</option>
               <option value="rapida">Rápida — menos precisa, usa pouca memória (whisper-tiny)</option>
@@ -1532,7 +1607,12 @@ function testarIA() {
         if(window.MediaRecorder){
           if(MediaRecorder.isTypeSupported("audio/webm")) mime = "audio/webm";
           else if(MediaRecorder.isTypeSupported("audio/mp4")) mime = "audio/mp4";
-          mediaRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+          /* 32 kbps bastam para voz e deixam o arquivo ~4 vezes menor que o
+             padrão do navegador: sobe mais rápido para o Drive e para a
+             transcrição na nuvem (Versão 8). */
+          var recOpts = { audioBitsPerSecond: 32000 }; if(mime) recOpts.mimeType = mime;
+          try { mediaRecorder = new MediaRecorder(stream, recOpts); }
+          catch(e){ mediaRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); }
           mediaRecorder.ondataavailable = function(e){ if(e.data && e.data.size) audioChunks.push(e.data); };
           mediaRecorder.onstop = finishRecording;
           mediaRecorder.start(1000);
@@ -1843,6 +1923,14 @@ function testarIA() {
       whisperCurrent = job;
       var quality = getWhisperQuality(), modelId = WHISPER_MODELS[quality].id, t0 = Date.now();
       var blob = job.blob; job.blob = null;
+      /* Primeiro a nuvem (segundos); se ela não servir, o aparelho. */
+      var nuvem = nuvemPode(blob) ? nuvemTranscrever(blob, job.status).then(null, function(err){ nuvemFalhou(err); return null; }) : Promise.resolve(null);
+      nuvem.then(function(textoNuvem){
+        if(textoNuvem !== null){ blob = null; whisperDone(job, null, textoNuvem, "nuvem", t0); return; }
+        whisperLocal(job, blob, quality, modelId, t0); blob = null;
+      });
+    }
+    function whisperLocal(job, blob, quality, modelId, t0){
       job.status("busy", "Preparando a transcrição do áudio…");
       Promise.resolve().then(function(){ return blobToFloat32(blob); }).then(function(audio){
         blob = null;
@@ -1855,6 +1943,54 @@ function testarIA() {
       }, function(err){
         whisperDone(job, err || new Error("erro desconhecido na transcrição"), "", quality, t0);
       });
+    }
+    /* -------- transcrição na nuvem (Versão 8) --------
+       Medido em 15/12 numa cópia de teste: 100 s de fala levaram 28,8 s
+       para transcrever no aparelho com a "Equilibrada" (e ~15 s com a
+       "Rápida") num computador de 12 núcleos; num notebook comum passa
+       de 1 minuto, e a ligação inteira leva vários minutos — era a
+       demora que o Gabriel reclamava. O site roda o modelo num núcleo só
+       (o GitHub Pages não libera o modo de vários núcleos). Agora, com o
+       Google conectado, a chave de acesso salva e o Apps Script na
+       versão 3, o áudio vai para a Groq (whisper-large-v3-turbo, mais
+       preciso em português) pelo Apps Script e volta em segundos. Se a
+       nuvem falhar (sem internet, cota da Groq acabou, Apps Script
+       antigo), a transcrição segue no aparelho como antes, sem perder
+       nada. Dá para desligar em Configurações → Qualidade da transcrição. */
+    var LS_NUVEM = "aa_transcricao_nuvem";
+    var NUVEM_MAX_BYTES = 24 * 1024 * 1024; /* a Groq grátis aceita até 25 MB */
+    var nuvemEstado = { pausadaAte: 0, ultimoErro: "" };
+    function nuvemLigada(){ try { return localStorage.getItem(LS_NUVEM) !== "nao"; } catch(e){ return true; } }
+    function nuvemPode(blob){
+      return nuvemLigada() && iaConfigurada() && GAS_SERVIDOR_VERSAO >= 3 && Date.now() >= nuvemEstado.pausadaAte
+        && !!blob && blob.size > 0 && blob.size <= NUVEM_MAX_BYTES;
+    }
+    function nuvemTranscrever(blob, status){
+      status("busy", "Transcrevendo na nuvem (Groq)… costuma levar poucos segundos. Dá para continuar usando o site enquanto isso.");
+      return blobToB64(blob).then(function(b64){
+        if(!b64) throw new Error("não consegui ler o áudio");
+        return iaPedir({ action: "transcrever", chave: iaChave(), audioBase64: b64, audioMime: blob.type || "audio/webm" }, 180000);
+      }).then(function(r){
+        if(r && r.ok === true && typeof r.texto === "string"){ nuvemEstado.ultimoErro = ""; return r.texto.trim(); }
+        var e = new Error("a transcrição na nuvem não respondeu"); e.nuvem = (r && r.erro) || "rede"; e.espera = r && r.espera; throw e;
+      });
+    }
+    /* A nuvem falhou: guarda o motivo e, se a cota da Groq acabou, não
+       tenta a nuvem até ela voltar (as próximas vão direto ao aparelho). */
+    function nuvemFalhou(err){
+      var motivo = (err && err.nuvem) || "rede";
+      nuvemEstado.ultimoErro = motivo;
+      if(motivo === "cota") nuvemEstado.pausadaAte = Date.now() + Math.min(3600, (Number(err.espera) || 60) + 5) * 1000;
+      else if(motivo === "chave" || motivo === "config" || motivo === "groq_chave") nuvemEstado.pausadaAte = Date.now() + 10 * 60000;
+    }
+    function nuvemStatusTexto(){
+      if(!nuvemLigada()) return "Transcrição na nuvem: desligada neste aparelho (transcreve no aparelho, mais devagar).";
+      if(!gasOn() || !iaChave()) return "Transcrição na nuvem: precisa do Google conectado e da chave de acesso da IA (passo 3) neste aparelho; até lá, transcreve no aparelho.";
+      if(!GAS_SERVIDOR_VERSAO) return "Transcrição na nuvem: esperando a leitura da planilha do Google.";
+      if(GAS_SERVIDOR_VERSAO < 3) return "Transcrição na nuvem: atualize o código do Apps Script (passos 2 a 4 da conexão com o Google) — o que está no ar ainda é a versão " + GAS_SERVIDOR_VERSAO + " e não transcreve. Até lá, transcreve no aparelho.";
+      var t = "Transcrição na nuvem: ligada (Groq, whisper-large-v3-turbo).";
+      if(nuvemEstado.ultimoErro) t += " A última tentativa falhou (" + nuvemEstado.ultimoErro + ") e foi feita no aparelho" + (Date.now() < nuvemEstado.pausadaAte ? "; a nuvem volta a ser tentada em alguns minutos." : ".");
+      return t;
     }
     function whisperDone(job, err, text, quality, t0){
       whisperCurrent = null;
@@ -1885,7 +2021,8 @@ function testarIA() {
       var t = "Modelo em uso neste aparelho: " + m.label + " (" + m.id.replace("Xenova/", "") + ")";
       if(getWhisperChoice() === "auto") t += ", escolhido automaticamente — " + (mem ? "o navegador informa cerca de " + String(mem).replace(".", ",") + " GB de memória" : "o navegador não informa a memória do aparelho");
       t += ".";
-      if(whisperLast) t += " Última transcrição: " + (whisperLast.error ? "falhou (" + whisperLast.error + ")" : "concluída") + " em " + Math.max(1, Math.round(whisperLast.ms / 1000)) + " s, com o modelo " + WHISPER_MODELS[whisperLast.quality].label + ".";
+      if(whisperLast) t += " Última transcrição: " + (whisperLast.error ? "falhou (" + whisperLast.error + ")" : "concluída") + " em " + Math.max(1, Math.round(whisperLast.ms / 1000)) + " s, " + (whisperLast.quality === "nuvem" ? "na nuvem (Groq)" : "com o modelo " + WHISPER_MODELS[whisperLast.quality].label) + ".";
+      try { t = nuvemStatusTexto() + " " + t; } catch(e){}
       if(typeof APP_VERSION === "string") t += " " + appVersionLabel() + " do site.";
       return t;
     }
@@ -2983,6 +3120,14 @@ function testarIA() {
           iaMostrarStatus();
         });
     }
+    /* Espera até a próxima análise depois de uma feita agora. O Apps
+       Script versão 3 calcula pelos limites que a Groq devolve (2 s se
+       sobrou cota no minuto); o antigo não manda nada e vale 60 s. */
+    function iaEsperaServidor(r){
+      var ms = Number(r && r.aguardar);
+      if(!(r && typeof r.aguardar === "number") || !isFinite(ms)) return 60000;
+      return Math.max(2000, Math.min(120000, ms));
+    }
     /* Aplica a resposta e devolve a espera até o próximo pedido em ms
        (-1 = fila parada até a chave ser corrigida). */
     function iaTratar(r, env){
@@ -2995,7 +3140,7 @@ function testarIA() {
         c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
         iaEstado.ultimoErro = ""; iaEstado.feitas++;
         persist(); gasSaveCall(c, null, true); renderAll();
-        return r.reaproveitada ? 5000 : 60000;
+        return r.reaproveitada ? 5000 : iaEsperaServidor(r);
       }
       var erro = String(r.erro || "groq");
       iaEstado.ultimoErro = erro;
@@ -3302,10 +3447,18 @@ function testarIA() {
       $("paramList").innerHTML = PARAMS.map(function(p){ return '<div class="score-row" style="grid-template-columns:1fr"><span class="pname">' + p.name + '</span><span class="hint">' + p.desc + "</span></div>"; }).join("");
       var qSel = $("cfgQuality");
       if(qSel) qSel.value = getWhisperChoice();
+      var nCk = $("cfgNuvem");
+      if(nCk) nCk.checked = nuvemLigada();
       var qs = $("qualityStatus");
       if(qs) qs.textContent = whisperDiagText();
       iaMostrarStatus();
     }
+    $("cfgNuvem").addEventListener("change", function(){
+      try { localStorage.setItem(LS_NUVEM, this.checked ? "sim" : "nao"); } catch(e){}
+      nuvemEstado.pausadaAte = 0; nuvemEstado.ultimoErro = "";
+      renderConfig();
+      toast(this.checked ? "Transcrição na nuvem ligada — vale a partir da próxima transcrição." : "Transcrição na nuvem desligada: as próximas serão feitas no aparelho.");
+    });
     $("cfgQuality").addEventListener("change", function(){
       var q = (this.value === "auto" || isWhisperQuality(this.value)) ? this.value : "auto";
       try { localStorage.setItem(LS_QUALITY, q); } catch(e){}
@@ -3370,7 +3523,7 @@ function testarIA() {
        salvo. Ao publicar uma versão nova, some 1 ao número abaixo
        (1, 2, 3...): é ele que faz o aviso aparecer em quem está com a aba
        aberta, e aparece no rodapé e em Configurações como "Versão N". */
-    var APP_VERSION = "7";
+    var APP_VERSION = "8";
     var UPDATE_CHECK_MS = 10 * 60 * 1000, updateLastCheck = 0;
     function parseAppVersion(html){ var m = /var APP_VERSION = "(\d[^"]*)"/.exec(html || ""); return m ? m[1] : null; }
     function appVersionLabel(){ return "Versão " + APP_VERSION; }
