@@ -187,6 +187,7 @@
       .score-row .pval{ font:800 1rem "Archivo",sans-serif; text-align:right; }
       .score-row .why{ grid-column:1/-1; font-size:.84rem; color:var(--muted); line-height:1.4; margin-top:-2px; }
       .score-row .why .tr{ font-style:italic; color:var(--ink); }
+      .score-row.na .pname, .score-row.na .pval{ color:var(--muted); }
       .pill.ia{ background:var(--accent-soft); color:var(--accent-dark); }
       .pill.frases{ background:var(--surface2); color:var(--muted); border:1px solid var(--line); }
       @media (max-width:560px){ .score-row{ grid-template-columns:120px 1fr 38px; } }
@@ -1202,23 +1203,35 @@ function testarIA() {
        não cura e não substitui médico nem cirurgia.
        Funil: anúncio → WhatsApp → Gabriel liga → cliente paga depois de
        receber. As chaves (key) ficam iguais às da versão anterior para não
-       quebrar as ligações já salvas na planilha. */
+       quebrar as ligações já salvas na planilha.
+       Versão 9: "desc" diz o OBJETIVO de cada passo; os exemplos vêm do
+       roteiro (provisório) e não são lista obrigatória, para a IA aceitar o
+       jeito do Gabriel de fazer a mesma coisa. "nao" diz quando o critério
+       não se aplica: aí ele fica fora da média e não conta como falha. */
     var PARAMS = [
-      { key:"abertura", name:"Abertura", desc:"Se apresentou como Gabriel da NervoVision, lembrou que o cliente chamou no WhatsApp e pediu uns minutos, sem falar de preço.",
+      { key:"abertura", name:"Abertura", desc:"Disse quem é (Gabriel, da NervoVision) e lembrou que a pessoa pediu informação ou viu o anúncio, sem começar pelo preço. Ex.: “Aqui é o Gabriel, da NervoVision, vi que a senhora chamou a gente no WhatsApp”.",
+        nao:"a gravação começou com a conversa já andando, sem o começo da ligação",
         words:["bom dia","boa tarde","boa noite","tudo bem","aqui e o gabriel","meu nome e gabriel","da nervovision","chamou a gente","chamou no whatsapp","mandou mensagem","viu o anuncio","viu nosso anuncio","tem uns minutinhos","tem um minutinho","pode falar agora"] },
-      { key:"dor", name:"Sondagem do problema", desc:"Perguntou o que mais incomoda nos olhos, há quanto tempo, se usa óculos ou colírio, se tem acompanhamento médico e a nota de 0 a 10.",
+      { key:"dor", name:"Sondagem do problema", desc:"Fez a pessoa contar o problema com perguntas: o que incomoda, há quanto tempo e como atrapalha o dia a dia (ler, costurar, ver TV). Perguntar de óculos, colírio, médico ou a nota de 0 a 10 é um a mais.",
+        nao:"a pessoa desligou ou recusou antes de dar tempo para perguntas",
         words:["o que mais incomoda","incomoda","vista embacada","embacad","olho seco","ressecad","cansaco","cansada","lacrimej","coceira","ardencia","ardendo","ha quanto tempo","faz quanto tempo","desde quando","usa oculos","usa colirio","oftalmo","acompanhamento","de 0 a 10","de zero a dez","que nota","atrapalha","no dia a dia","leitura","enxergar"] },
-      { key:"produto", name:"Explicação honesta", desc:"Explicou o uso (gotas embaixo da língua, nunca nos olhos), que é suplemento natural, que o resultado varia e que não substitui médico nem cirurgia.",
+      { key:"produto", name:"Explicação do produto", desc:"Explicou como usar (gotas embaixo da língua, nunca nos olhos) e o que esperar: suplemento natural, o resultado varia e não substitui médico nem cirurgia.",
+        nao:"a ligação acabou antes de falar do produto",
         words:["embaixo da lingua","debaixo da lingua","em baixo da lingua","sublingual","nao pingar","nunca nos olhos","nao e colirio","nao pinga no olho","suplemento","natural","nao substitui","acompanhamento medico","seu medico","aval do medico","varia de pessoa","cada organismo","nao e milagre","nao e cura","olhos mais confortaveis","faz sentido pra","faz sentido para"] },
-      { key:"urgencia", name:"Qualificação do pagamento", desc:"Descobriu quem decide (filho ou filha), em que dia cai a aposentadoria e como vai pagar (Pix, boleto ou cartão), sem escassez inventada.",
+      { key:"urgencia", name:"Qualificação do pagamento", desc:"Antes de fechar, soube como e quando a pessoa vai pagar (Pix, boleto ou cartão; dia da aposentadoria ou do salário) e se ela decide sozinha ou com a família. Vale também quando a pessoa contou sozinha e ele confirmou.",
+        nao:"a ligação acabou antes de chegar ao preço ou à compra",
         words:["quem decide","quem ajuda","decide sozinh","seu filho","sua filha","mandar as informacoes","aposentadoria","dia do pagamento","quando recebe","quando cai","dia que recebe","salario","boleto ou cartao","pix, boleto","pix ou boleto","forma de pagamento","como vai pagar","prefere pagar","testar o link","link do cartao"] },
-      { key:"confianca", name:"Confiança com prova", desc:"Respondeu ao medo de golpe com prova concreta: só paga depois de receber, CNPJ, endereço da empresa, resumo e rastreio no WhatsApp.",
+      { key:"confianca", name:"Segurança na compra", desc:"Deixou claro que a pessoa só paga depois de receber (nunca ao entregador) e como serão o pagamento e o acompanhamento (equipe no WhatsApp, termo de compromisso, rastreio). Se a pessoa desconfiou de golpe, respondeu com prova concreta (CNPJ, endereço da empresa).",
+        nao:"a ligação acabou antes de chegar ao preço ou à compra",
         words:["so paga quando","so paga depois","paga quando chegar","paga quando receber","depois de receber","na entrega","nao e uma compra as cegas","cnpj","endereco da empresa","rastreio","codigo de rastreio","nota fiscal","pode conferir","nao precisa pagar agora","nao paga nada agora"] },
-      { key:"objecoes", name:"Tratamento de objeções", desc:"Ouviu a objeção e respondeu sem medo nem pressão: perguntou quanto cabe no bolso, ofereceu o kit menor ou agendou para a data do dinheiro.",
+      { key:"objecoes", name:"Tratamento de objeções", desc:"Quando a pessoa levantou uma dúvida ou objeção (preço, dinheiro, família, medo, remédio), ouviu e respondeu sem pressão: perguntou quanto cabe no bolso, ofereceu um kit menor ou combinou uma data.",
+        nao:"a pessoa não fez nenhuma objeção",
         words:["entendo","compreendo","faz sentido","tem razao","quanto cabe","cabe no seu bolso","cabe no bolso","kit menor","um kit menor","agendar","agendo","agendado","chegar no dia","chega no dia","programar a entrega","no dia que a senhora recebe","no dia que o senhor recebe"] },
-      { key:"fechamento", name:"Fechamento confirmado", desc:"Confirmou em voz alta kit e valor, conferiu endereço completo (número, apartamento, CEP, ponto de referência), quem recebe, e pediu o CONFIRMO.",
+      { key:"fechamento", name:"Fechamento confirmado", desc:"Confirmou em voz alta o kit e o valor, pegou os dados do pedido (nome, CPF, endereço com número e CEP ou ponto de referência, quem recebe) e pediu a confirmação: compromisso falado na ligação e “sim”, “ok” ou CONFIRMO no WhatsApp.",
+        nao:"a ligação acabou antes da oferta",
         words:["confirmo","digite sim","responder sim","me comprometo","compromisso","resumo","quantos frascos","kit de","endereco completo","numero da casa","apartamento","cep","ponto de referencia","quem vai receber","a propria senhora recebe","o proprio senhor recebe","fica com o kit","fechado entao"] },
-      { key:"proximo", name:"Próximo passo combinado", desc:"Combinou o que acontece depois: resumo no WhatsApp, data de entrega, ligação 1 dia antes e retorno com dia e hora quando não fechou.",
+      { key:"proximo", name:"Próximo passo combinado", desc:"Combinou o que acontece depois: o que vai mandar no WhatsApp, quando o pedido chega e como será o pagamento. Quando não fechou, marcou retorno com dia e hora.",
+        nao:"a pessoa recusou de vez ou desligou antes de qualquer combinado",
         words:["vou te mandar","te mando","no whatsapp","pelo whatsapp","prazo de entrega","dias uteis","te ligo","ligo um dia antes","um dia antes","retorno","te retorno","amanha as","que horas","qual horario","rastreio"] }
     ];
 
@@ -2484,6 +2497,23 @@ function testarIA() {
       return '<span class="pill pend">Retorno</span>';
     }
     function scoreClass(v){ return v >= 7 ? "hi" : (v <= 4.5 ? "lo" : ""); }
+    /* Ligação com nota: transcrição com 40 palavras ou mais e pelo menos um
+       critério que se aplica. As outras aparecem como "sem nota" e ficam
+       fora das médias (dashboard, comparativo de meses e aprendizado). */
+    function temNota(c){ return !!c && !isShortTranscript(c.transcript) && !(c.analysis && c.analysis.semNota); }
+    function comNota(lista){ return (lista || []).filter(temNota); }
+    function notaMedia(lista){
+      var l = comNota(lista);
+      return l.length ? l.reduce(function(a, c){ return a + (Number(c.overall) || 0); }, 0) / l.length : null;
+    }
+    function notaTxt(c){ return temNota(c) ? (Number(c.overall) || 0).toFixed(1).replace(".", ",") : "—"; }
+    /* Média de um critério só nas ligações em que ele se aplica (null em
+       scores = não se aplica); null quando não se aplicou em nenhuma. */
+    function mediaCriterio(lista, k){
+      var v = [];
+      (lista || []).forEach(function(c){ var x = (c && c.scores) ? c.scores[k] : null; if(x !== null && x !== undefined && isFinite(Number(x))) v.push(Number(x)); });
+      return v.length ? v.reduce(function(a, b){ return a + b; }, 0) / v.length : null;
+    }
     function filteredCalls(){
       var y = $("fltYear").value, m = $("fltMonth").value, o = $("fltOutcome").value, q = norm($("fltSearch").value);
       return calls.filter(function(c){
@@ -2510,7 +2540,7 @@ function testarIA() {
         return '<div class="obj"><span class="tag">' + esc(o.type) + "</span>" + (o.quote ? '<div class="q">“' + esc(o.quote) + '”</div>' : "") + '<div class="r"><strong>Como responder:</strong> ' + esc(o.response) + "</div></div>";
       }).join("") : '<p class="hint">Nenhuma objeção registrada.</p>';
       var resultadoTxt = c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar / pensar");
-      return '<h4>Nota geral: ' + c.overall.toFixed(1).replace(".", ",") + ' · Resultado: ' + esc(resultadoTxt) + '</h4>'
+      return '<h4>Nota geral: ' + notaTxt(c) + (temNota(c) ? "" : " (nenhum critério se aplicou)") + ' · Resultado: ' + esc(resultadoTxt) + '</h4>'
         + '<p style="margin:6px 0 0">' + iaSeloHtml(c) + '</p>'
         + '<h4>Notas por parâmetro</h4>' + scoreRows
         + '<h4>Análise geral</h4><p style="margin:4px 0">' + esc((c.analysis && c.analysis.verdict) || "") + '</p>'
@@ -2530,7 +2560,7 @@ function testarIA() {
         if(g !== lastGroup){ html += '<div class="month-group">' + esc(g) + "</div>"; lastGroup = g; }
         html += '<div class="call-entry">'
           + '<div class="call-item" data-open="' + c.id + '" role="button" tabindex="0">'
-          + (isShortTranscript(c.transcript)
+          + (!temNota(c)
               ? '<div class="score-badge">—<small>SEM NOTA</small></div>'
               : '<div class="score-badge ' + scoreClass(c.overall) + '">' + c.overall.toFixed(1).replace(".", ",") + "<small>NOTA</small></div>")
           + '<div class="meta"><div class="name">' + esc(c.clientName) + ((c.hasAudio || c.audioUrl) ? ' <span title="Tem gravação">🎧</span>' : "") + '</div>'
@@ -2755,7 +2785,7 @@ function testarIA() {
         : scoreRowsHtml(c);
       var notaPill = shortCall
         ? '<span class="pill pend">Sem nota — transcrição curta</span>'
-        : '<span class="pill pend">Nota geral: ' + c.overall.toFixed(1).replace(".", ",") + "</span>";
+        : (temNota(c) ? '<span class="pill pend">Nota geral: ' + notaTxt(c) + "</span>" : '<span class="pill pend">Sem nota — nenhum critério se aplicou</span>');
       var topWarns = (shortCall ? shortWarnHtml() : "") + '<div id="detailLocalWarn">' + ((!c.remote && !gasOn()) ? localWarnHtml() : "") + "</div>" + '<div id="detailAudioWarn"></div>';
       var analysisBody = shortCall
         ? shortWarnHtml() + '<p style="margin:0">Não há conversa suficiente nesta transcrição para avaliar a ligação — por isso não há veredito, pontos fortes ou pontos a melhorar aqui. Assim que houver uma transcrição completa (gravando uma ligação real ou colando o texto), a análise é gerada de verdade.</p>'
@@ -2842,10 +2872,10 @@ function testarIA() {
       function body(t){ doc.setFont("helvetica", "normal"); doc.setFontSize(10.5); var lines = doc.splitTextToSize(String(t || ""), W); doc.text(lines, L, y); y += lines.length * 5 + 3; if(y > 272){ doc.addPage(); y = 16; } }
       function h(t){ if(y > 262){ doc.addPage(); y = 16; } doc.setFont("helvetica", "bold"); doc.setFontSize(11.5); doc.text(t, L, y); y += 6.5; }
       title("Análise de Atendimento — " + c.clientName);
-      body("Data: " + fmtDate(c.dateISO) + "   ·   Duração: " + fmtDur(c.durationSec) + "   ·   Resultado: " + (c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar")) + "   ·   Nota geral: " + c.overall.toFixed(1).replace(".", ","));
+      body("Data: " + fmtDate(c.dateISO) + "   ·   Duração: " + fmtDur(c.durationSec) + "   ·   Resultado: " + (c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar")) + "   ·   Nota geral: " + notaTxt(c));
       if(isShortTranscript(c.transcript)) body("AVISO: Transcrição muito curta para uma análise detalhada — grave uma ligação real ou cole a transcrição completa. As notas e textos deste PDF foram gerados com texto insuficiente e NÃO são uma avaliação real desta ligação.");
       h("Notas por parâmetro");
-      PARAMS.forEach(function(p){ body("• " + p.name + ": " + (c.scores[p.key] || 0).toFixed(1).replace(".", ",") + " / 10"); });
+      PARAMS.forEach(function(p){ var v = c.scores ? c.scores[p.key] : 0; body("• " + p.name + ": " + (v === null ? "não se aplica nesta ligação" : (Number(v) || 0).toFixed(1).replace(".", ",") + " / 10")); });
       h("Análise geral"); body(c.analysis.verdict);
       h("O que funcionou bem"); (c.analysis.worked || []).forEach(function(w){ body("• " + w); });
       h("O que melhorar"); (c.analysis.improve || []).forEach(function(w){ body("• " + w); });
@@ -2856,20 +2886,22 @@ function testarIA() {
     }
 
     /* ---------------- dashboard ---------------- */
+    /* Nota média do mês só com as ligações com nota (avg null se nenhuma);
+       ligações e conversão contam todas. */
     function monthStats(){
       var by = {};
-      calls.forEach(function(c){ var k = monthKey(c.dateISO); by[k] = by[k] || { n: 0, closed: 0, scoreSum: 0 };
-        var s = by[k]; s.n++; s.scoreSum += c.overall; if(c.outcome === "fechou") s.closed++; });
-      return Object.keys(by).sort().map(function(k){ var s = by[k]; return { key: k, label: monthLabel(k), n: s.n, closed: s.closed, avg: s.scoreSum / s.n, conv: s.n ? Math.round(s.closed / s.n * 100) : 0 }; });
+      calls.forEach(function(c){ var k = monthKey(c.dateISO); by[k] = by[k] || { n: 0, closed: 0, scoreSum: 0, comNota: 0 };
+        var s = by[k]; s.n++; if(temNota(c)){ s.scoreSum += Number(c.overall) || 0; s.comNota++; } if(c.outcome === "fechou") s.closed++; });
+      return Object.keys(by).sort().map(function(k){ var s = by[k]; return { key: k, label: monthLabel(k), n: s.n, closed: s.closed, avg: s.comNota ? s.scoreSum / s.comNota : null, conv: s.n ? Math.round(s.closed / s.n * 100) : 0 }; });
     }
     function barChartSvg(months){
       if(!months.length) return "";
       var w = Math.max(320, months.length * 92), h = 190, base = 150, maxBar = 105;
       var bars = months.map(function(m, i){
-        var x = 34 + i * 92, bh = Math.round(m.avg / 10 * maxBar), ch = Math.round(m.conv / 100 * maxBar);
+        var x = 34 + i * 92, bh = Math.round((m.avg || 0) / 10 * maxBar), ch = Math.round(m.conv / 100 * maxBar);
         return '<rect x="' + x + '" y="' + (base - bh) + '" width="30" height="' + bh + '" rx="5" fill="var(--accent)"></rect>'
           + '<rect x="' + (x + 36) + '" y="' + (base - ch) + '" width="30" height="' + ch + '" rx="5" fill="var(--gold)"></rect>'
-          + '<text x="' + (x + 15) + '" y="' + (base - bh - 6) + '" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">' + m.avg.toFixed(1).replace(".", ",") + "</text>"
+          + '<text x="' + (x + 15) + '" y="' + (base - bh - 6) + '" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">' + (m.avg === null ? "—" : m.avg.toFixed(1).replace(".", ",")) + "</text>"
           + '<text x="' + (x + 51) + '" y="' + (base - ch - 6) + '" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">' + m.conv + "%</text>"
           + '<text x="' + (x + 33) + '" y="' + (base + 18) + '" text-anchor="middle" font-size="11" fill="var(--muted)">' + esc(m.label.split(" de ")[0].slice(0, 3) + "/" + m.label.split(" de ")[1].slice(2)) + "</text>";
       }).join("");
@@ -2887,20 +2919,20 @@ function testarIA() {
       var box = $("dashContent");
       if(!calls.length){ box.innerHTML = '<div class="card"><div class="empty"><div class="big">Sem dados ainda</div>O dashboard compara as ligações assim que a primeira for salva.</div></div>'; return; }
       var n = calls.length, closed = calls.filter(function(c){ return c.outcome === "fechou"; }).length;
-      var avg = calls.reduce(function(a, c){ return a + c.overall; }, 0) / n;
-      var sorted = calls.slice().sort(function(a, b){ return b.overall - a.overall; });
+      var avaliadas = comNota(calls), avg = notaMedia(calls);
+      var sorted = avaliadas.slice().sort(function(a, b){ return b.overall - a.overall; });
       var months = monthStats();
       var monthRows = months.slice().reverse().map(function(m){
         var prev = months[months.indexOf(m) - 1];
-        var delta = prev ? (m.avg - prev.avg) : null;
+        var delta = (prev && prev.avg !== null && m.avg !== null) ? (m.avg - prev.avg) : null;
         var dTxt = delta === null ? "—" : (delta > 0 ? "▲ +" : (delta < 0 ? "▼ " : "= ")) + (delta ? delta.toFixed(1).replace(".", ",") : "");
-        return "<tr><td data-l='Mês'>" + esc(m.label) + "</td><td data-l='Ligações'>" + m.n + "</td><td data-l='Nota média'>" + m.avg.toFixed(1).replace(".", ",") + "</td><td data-l='Evolução'>" + dTxt + "</td><td data-l='Conversão'>" + m.conv + "%</td></tr>";
+        return "<tr><td data-l='Mês'>" + esc(m.label) + "</td><td data-l='Ligações'>" + m.n + "</td><td data-l='Nota média'>" + (m.avg === null ? "—" : m.avg.toFixed(1).replace(".", ",")) + "</td><td data-l='Evolução'>" + dTxt + "</td><td data-l='Conversão'>" + m.conv + "%</td></tr>";
       }).join("");
       box.innerHTML =
         '<div class="grid3">'
         + '<div class="card stat"><div class="num">' + n + '</div><div class="lbl">Ligações analisadas</div></div>'
         + '<div class="card stat"><div class="num">' + Math.round(closed / n * 100) + '%</div><div class="lbl">Conversão em vendas (' + closed + " de " + n + ')</div></div>'
-        + '<div class="card stat"><div class="num">' + avg.toFixed(1).replace(".", ",") + '</div><div class="lbl">Nota média do atendimento</div></div>'
+        + '<div class="card stat"><div class="num">' + (avg === null ? "—" : avg.toFixed(1).replace(".", ",")) + '</div><div class="lbl">Nota média do atendimento (' + avaliadas.length + (avaliadas.length === 1 ? " ligação com nota" : " ligações com nota") + ')</div></div>'
         + '</div>'
         + '<div class="grid2"><div class="card"><h3>🏆 Melhores ligações</h3>' + rankList(sorted.slice(0, 3), "—") + '</div>'
         + '<div class="card"><h3>⚠️ Ligações que mais precisam de atenção</h3>' + rankList(sorted.slice(-3).reverse(), "—") + "</div></div>"
@@ -2913,18 +2945,23 @@ function testarIA() {
     function renderLearn(){
       var box = $("learnContent");
       if(!calls.length){ box.innerHTML = '<div class="card"><div class="empty"><div class="big">O aprendizado começa na primeira ligação</div>Conforme as ligações forem salvas, esta página mostra os padrões: objeções mais frequentes, parâmetros mais fracos e o que as melhores ligações têm em comum.</div></div>'; return; }
-      var paramAvg = PARAMS.map(function(p){ var a = calls.reduce(function(s, c){ return s + (c.scores[p.key] || 0); }, 0) / calls.length; return { p: p, avg: a }; }).sort(function(a, b){ return a.avg - b.avg; });
+      /* Médias só das ligações com nota; cada critério conta só onde se aplica. */
+      var avaliadas = comNota(calls);
+      var paramAvg = PARAMS.map(function(p){ return { p: p, avg: mediaCriterio(avaliadas, p.key) }; })
+        .filter(function(x){ return x.avg !== null; }).sort(function(a, b){ return a.avg - b.avg; });
       var objCount = {};
       calls.forEach(function(c){ (c.objections || []).forEach(function(o){ if(o.quote) objCount[o.type] = (objCount[o.type] || 0) + 1; }); });
       var objSorted = Object.keys(objCount).sort(function(a, b){ return objCount[b] - objCount[a]; });
-      var best = calls.slice().sort(function(a, b){ return b.overall - a.overall; }).slice(0, 3);
+      var best = avaliadas.slice().sort(function(a, b){ return b.overall - a.overall; }).slice(0, 3);
       var bestParams = {};
-      best.forEach(function(c){ PARAMS.forEach(function(p){ if((c.scores[p.key] || 0) >= 7) bestParams[p.name] = (bestParams[p.name] || 0) + 1; }); });
+      best.forEach(function(c){ PARAMS.forEach(function(p){ var v = c.scores ? c.scores[p.key] : null; if(v !== null && v !== undefined && Number(v) >= 7) bestParams[p.name] = (bestParams[p.name] || 0) + 1; }); });
       var bestList = Object.keys(bestParams).sort(function(a, b){ return bestParams[b] - bestParams[a]; }).slice(0, 4);
       box.innerHTML = iaRelatorioTela()
-        + '<div class="card"><h3>📉 Parâmetros mais fracos (média de todas as ligações)</h3>'
-        + paramAvg.slice(0, 3).map(function(x){ return '<div class="score-row"><span class="pname">' + x.p.name + '</span><span class="bar"><i class="' + (x.avg >= 7 ? "" : (x.avg >= 5 ? "mid" : "low")) + '" style="width:' + Math.max(4, x.avg * 10) + '%"></i></span><span class="pval">' + x.avg.toFixed(1).replace(".", ",") + "</span></div>"; }).join("")
-        + '<p class="hint">Treino da semana: focar em <strong>' + paramAvg[0].p.name + "</strong> — " + paramAvg[0].p.desc + "</p></div>"
+        + '<div class="card"><h3>📉 Parâmetros mais fracos (média das ligações com nota)</h3>'
+        + (paramAvg.length
+          ? paramAvg.slice(0, 3).map(function(x){ return '<div class="score-row"><span class="pname">' + x.p.name + '</span><span class="bar"><i class="' + (x.avg >= 7 ? "" : (x.avg >= 5 ? "mid" : "low")) + '" style="width:' + Math.max(4, x.avg * 10) + '%"></i></span><span class="pval">' + x.avg.toFixed(1).replace(".", ",") + "</span></div>"; }).join("")
+            + '<p class="hint">Treino da semana: focar em <strong>' + paramAvg[0].p.name + "</strong> — " + paramAvg[0].p.desc + "</p>"
+          : '<p class="hint">Ainda não há ligações com nota.</p>') + "</div>"
         + '<div class="card"><h3>🗣️ Objeções mais frequentes</h3>' + (objSorted.length ? "<ul class='tight'>" + objSorted.map(function(k){ return "<li><strong>" + esc(k) + "</strong> — apareceu em " + objCount[k] + " ligação(ões). Roteiro de resposta na análise de cada ligação.</li>"; }).join("") + "</ul>" : '<p class="hint">Nenhuma objeção registrada ainda.</p>') + "</div>"
         + '<div class="card"><h3>🏆 O que as melhores ligações têm em comum</h3>' + (bestList.length ? "<ul class='tight'>" + bestList.map(function(k){ return "<li>" + esc(k) + " forte em " + bestParams[k] + " das " + best.length + " melhores ligações.</li>"; }).join("") + "</ul>" : '<p class="hint">Ainda não há ligações com nota alta o bastante para extrair o padrão.</p>') + "</div>";
     }
@@ -2936,8 +2973,13 @@ function testarIA() {
        instruções e o formato da resposta a partir do roteiro (PARAMS,
        ALERTS, OBJECTIONS); o Apps Script guarda a chave da Groq, esconde
        números e faz a chamada. A análise por frases continua valendo
-       enquanto a da IA não chega ou quando ela falha. */
-    var IA_VERSAO_PROMPT = 1;
+       enquanto a da IA não chega ou quando ela falha.
+       Versão 2 das instruções (19/12): critério que não aconteceu na
+       ligação vem com "aplica": false e fica fora da média; a IA julga pelo
+       objetivo do critério, não pelas palavras do roteiro; e o alerta tira
+       ponto só uma vez (da nota geral). Análise feita com a versão 1 volta
+       para a fila e é refeita. */
+    var IA_VERSAO_PROMPT = 2;
 
     function iaSistema(){
       var linhas = [
@@ -2945,25 +2987,27 @@ function testarIA() {
         "A transcrição foi feita automaticamente pelo celular: pode ter palavras erradas e frases cortadas, e não diz quem está falando. Deduza pelo contexto quem fala. CPF e telefones aparecem como [número oculto].",
         "",
         "O que fazer:",
-        "1. Dê uma nota de 0 a 10 para cada um dos 8 critérios abaixo, olhando só o que o Gabriel fez nesta ligação. 0 a 3: não fez ou fez errado. 4 a 6: fez pela metade. 7 a 8: fez bem. 9 a 10: fez exatamente como o roteiro pede.",
-        "2. Em cada critério, copie em \"trecho\" a fala da transcrição que mostra o que aconteceu, exatamente como está escrita (no máximo uma frase). Se o critério não apareceu, deixe \"trecho\" vazio.",
-        "3. Em \"porque\", explique a nota em 1 ou 2 frases curtas, falando direto com o Gabriel (\"você...\"). Se faltou algo, diga o que faltou e dê um exemplo do que falar.",
-        "4. Em \"alertas\", liste cada vez que o Gabriel fez algo da lista de alertas abaixo, com o trecho e a correção. Cada alerta tira 1 ponto da nota geral: só marque quando estiver claro na transcrição. Se não houve, deixe a lista vazia.",
-        "5. Em \"objecoes\", liste cada objeção que o cliente fez, com o trecho e a resposta que o Gabriel deveria dar (use a resposta do roteiro quando servir; se ele respondeu bem, diga isso). Se não houve, deixe a lista vazia.",
-        "6. Em \"funcionou\", até 4 coisas que o Gabriel fez bem e deve manter. Em \"melhorar\", até 4 coisas para melhorar, da mais importante para a menos importante, cada uma com o que falar no lugar.",
-        "7. Em \"veredito\", 2 ou 3 frases explicando por que a ligação terminou com o resultado registrado.",
-        "8. Em \"proximos\", até 4 próximos passos concretos com este cliente (o que fazer e quando).",
+        "1. Para cada um dos 8 critérios abaixo, veja primeiro se ele se aplica nesta ligação. Se a situação do critério não aconteceu (cada critério diz quando não se aplica) ou ficou no trecho omitido de uma ligação longa, marque \"aplica\": false, deixe a nota 0 e diga em \"porque\" por que não se aplica. Critério que não se aplica fica fora da média e não é falha do Gabriel.",
+        "2. Se o critério se aplica, marque \"aplica\": true e dê uma nota de 0 a 10, olhando só o que o Gabriel fez nesta ligação. 0 a 2: não fez, mesmo tendo como fazer. 3 a 4: tentou, mas faltou o principal. 5 a 6: fez o principal, com falhas. 7 a 8: fez bem, o objetivo do critério foi atingido. 9 a 10: fez muito bem, com quase tudo o que o roteiro sugere.",
+        "3. Julgue pelo objetivo de cada critério, não pelas palavras exatas: os exemplos são sugestões do roteiro, não uma lista obrigatória. Se o Gabriel chegou ao objetivo com outras palavras, conta. Ex.: \"quem está falando é o Gabriel\" é apresentação; pedir um \"sim\" ou \"ok\" no WhatsApp vale como o CONFIRMO; o compromisso de pagar falado na ligação é confirmação.",
+        "4. Em cada critério, copie em \"trecho\" a fala da transcrição que mostra o que aconteceu, exatamente como está escrita (no máximo uma frase). Se não houver, deixe \"trecho\" vazio.",
+        "5. Em \"porque\", explique a nota em 1 ou 2 frases curtas, falando direto com o Gabriel (\"você...\"). Se faltou algo, diga o que faltou e dê um exemplo do que falar.",
+        "6. Em \"alertas\", liste cada vez que o Gabriel fez algo da lista de alertas abaixo, com o trecho e a correção. Cada alerta tira 1 ponto da nota geral: só marque quando estiver claro na transcrição. Se não houve, deixe a lista vazia. Não tire ponto de um critério por causa de um alerta: o alerta já desconta da nota geral, então a nota do critério mede só o resto.",
+        "7. Em \"objecoes\", liste cada objeção que o cliente fez, com o trecho e a resposta que o Gabriel deveria dar (use a resposta do roteiro quando servir; se ele respondeu bem, diga isso). Se não houve, deixe a lista vazia.",
+        "8. Em \"funcionou\", até 4 coisas que o Gabriel fez bem e deve manter. Em \"melhorar\", até 4 coisas para melhorar, da mais importante para a menos importante, cada uma com o que falar no lugar.",
+        "9. Em \"veredito\", 2 ou 3 frases explicando por que a ligação terminou com o resultado registrado.",
+        "10. Em \"proximos\", até 4 próximos passos concretos com este cliente (o que fazer e quando).",
         "",
         "Regras:",
         "- Use só o que está na transcrição. Não invente falas nem fatos.",
         "- O resultado registrado (Fechou a venda, Ficou de retornar ou Não fechou) vem antes da transcrição. Use-o no veredito e nos próximos passos, mas não mude as notas por causa dele.",
-        "- Se a mensagem disser \"ligação longa\", o meio da conversa foi cortado: não tire ponto pelo que pode ter acontecido no trecho omitido.",
+        "- Se a mensagem disser \"ligação longa\", o meio da conversa foi cortado: o que pode ter acontecido no trecho omitido não conta contra o Gabriel (use \"aplica\": false quando o critério depender desse trecho).",
         "- Escreva em português do Brasil, simples e direto, sem termos técnicos e sem palavras em inglês.",
         "- Nunca sugira prometer cura ou resultado, inventar desconto ou escassez, ou dizer que o produto não tem contraindicação.",
         "",
         "Os 8 critérios (a palavra entre parênteses é a chave usada em \"notas\"):"
       ];
-      PARAMS.forEach(function(p){ linhas.push("- " + p.name + " (" + p.key + "): " + p.desc); });
+      PARAMS.forEach(function(p){ linhas.push("- " + p.name + " (" + p.key + "): " + p.desc + " Não se aplica quando " + p.nao + "."); });
       linhas.push("", "Alertas (atitudes contra o roteiro):");
       ALERTS.forEach(function(a){ linhas.push("- " + a.type + ". Correção: " + a.fix); });
       linhas.push("- Falou o preço antes da sondagem. Correção: a ordem do roteiro é sondagem, qualificação do pagamento, valor e só então o preço.");
@@ -2974,8 +3018,9 @@ function testarIA() {
 
     /* Formato da resposta (modo strict da Groq: todo objeto fecha com
        additionalProperties false e lista todas as chaves em required).
-       Em cada critério o trecho e o porquê vêm antes da nota, para a
-       nota sair depois da justificativa. */
+       Em cada critério vêm primeiro "aplica" (se o critério aconteceu
+       nesta ligação), depois o trecho e o porquê, e por último a nota,
+       para a nota sair depois da justificativa. */
     function iaObjeto(props){
       var o = { type: "object", properties: {}, required: [], additionalProperties: false };
       Object.keys(props).forEach(function(k){ o.properties[k] = props[k]; o.required.push(k); });
@@ -2983,7 +3028,7 @@ function testarIA() {
     }
     function iaEsquema(){
       var txt = { type: "string" }, lista = { type: "array", items: { type: "string" } }, notas = {};
-      PARAMS.forEach(function(p){ notas[p.key] = iaObjeto({ trecho: { type: "string" }, porque: { type: "string" }, nota: { type: "number" } }); });
+      PARAMS.forEach(function(p){ notas[p.key] = iaObjeto({ aplica: { type: "boolean" }, trecho: { type: "string" }, porque: { type: "string" }, nota: { type: "number" } }); });
       return iaObjeto({
         notas: iaObjeto(notas),
         alertas: { type: "array", items: iaObjeto({ tipo: txt, trecho: txt, correcao: txt }) },
@@ -2993,8 +3038,12 @@ function testarIA() {
     }
 
     /* Leitura da resposta: nota em número ou texto ("7", "7,5"), limitada
-       a 0–10 com 1 casa. Nota faltando ou que não é número invalida tudo
-       (null): a ligação fica com a análise por frases. */
+       a 0–10 com 1 casa. Nota faltando ou que não é número, num critério
+       que se aplica, invalida tudo (null): a ligação fica com a análise por
+       frases. Critério com "aplica": false vira null em scores e fica fora
+       da média; sem nenhum critério que se aplica, a ligação fica sem nota
+       (semNota). A nota geral é a média dos critérios que se aplicam menos
+       1 ponto por alerta (no máximo 4). */
     function iaTexto(v, max){
       if(typeof v !== "string") return "";
       v = v.trim();
@@ -3027,24 +3076,25 @@ function testarIA() {
     function iaParaLigacao(json, longa){
       if(!json || typeof json !== "object" || Array.isArray(json)) return null;
       if(!json.notas || typeof json.notas !== "object" || Array.isArray(json.notas)) return null;
-      var scores = {}, porques = {}, soma = 0;
+      var scores = {}, porques = {}, soma = 0, conta = 0;
       for(var i = 0; i < PARAMS.length; i++){
         var p = PARAMS[i], n = json.notas[p.key];
         if(!n || typeof n !== "object") return null;
+        porques[p.key] = { texto: iaTexto(n.porque, 800), trecho: iaTexto(n.trecho, 400) };
+        if(n.aplica === false){ scores[p.key] = null; continue; }
         var nota = iaNota(n.nota);
         if(nota === null) return null;
-        scores[p.key] = nota; soma += nota;
-        porques[p.key] = { texto: iaTexto(n.porque, 800), trecho: iaTexto(n.trecho, 400) };
+        scores[p.key] = nota; soma += nota; conta++;
       }
       var alerts = iaItens(json.alertas, "correcao", "fix");
       var avisos = alerts.map(function(a){ return "⚠️ " + a.type + (a.quote ? " (\"" + a.quote + "\")" : "") + " — " + a.fix; });
-      var overall = Math.round(Math.max(0, soma / PARAMS.length - Math.min(4, alerts.length)) * 10) / 10;
+      var overall = conta ? Math.round(Math.max(0, soma / conta - Math.min(4, alerts.length)) * 10) / 10 : 0;
       return {
         scores: scores, overall: overall, objections: iaItens(json.objecoes, "resposta", "response"),
         analysis: {
           worked: iaLista(json.funcionou, 600), improve: avisos.concat(iaLista(json.melhorar, 600)), verdict: iaTexto(json.veredito, 1200),
-          nextSteps: iaLista(json.proximos, 600), alerts: alerts, why: porques, fonte: "ia", longa: !!longa,
-          versaoResultado: VERSAO_RESULTADO, iaEm: new Date().toISOString()
+          nextSteps: iaLista(json.proximos, 600), alerts: alerts, why: porques, fonte: "ia", longa: !!longa, semNota: !conta,
+          versaoResultado: VERSAO_RESULTADO, versaoPrompt: IA_VERSAO_PROMPT, iaEm: new Date().toISOString()
         }
       };
     }
@@ -3065,9 +3115,11 @@ function testarIA() {
     /* Mesma regra da tela: com menos de 40 palavras a tela não mostra notas,
        então a IA não é gasta nessa ligação. */
     function iaTemTexto(c){ return !!c && typeof c.transcript === "string" && !isShortTranscript(c.transcript); }
+    /* Análise da IA feita com instruções mais antigas (sem versaoPrompt =
+       versão 1) também precisa: volta para a fila e é refeita. */
+    function iaAtual(c){ return !!(c && c.analysis && c.analysis.fonte === "ia" && (Number(c.analysis.versaoPrompt) || 1) >= IA_VERSAO_PROMPT); }
     function iaPrecisa(c){
-      return iaTemTexto(c)
-        && !(c.analysis && c.analysis.fonte === "ia") && iaEstado.pulados[c.id] !== iaAssinatura(c);
+      return iaTemTexto(c) && !iaAtual(c) && iaEstado.pulados[c.id] !== iaAssinatura(c);
     }
     function iaTempo(c){ var t = new Date(c.dateISO).getTime(); return isNaN(t) ? 0 : t; }
     function iaTipo(c, agora){ var t = iaTempo(c); return (t && agora - t <= 48 * 3600000) ? "nova" : "antiga"; }
@@ -3154,21 +3206,25 @@ function testarIA() {
 
     /* ---- tela: porquê de cada nota, selo e Configurações ---- */
     /* Barras das notas com o porquê embaixo (IA ou frases). Ligação salva
-       antes do porquê existir: calcula pelas frases na hora. */
+       antes do porquê existir: calcula pelas frases na hora. Critério que
+       não se aplica (null) aparece sem barra, com "—" e o motivo. */
     function scoreRowsHtml(c){
       var a = c.analysis || {};
       return PARAMS.map(function(p){
-        var v = Number((c.scores && c.scores[p.key]) || 0) || 0, cls = v >= 7 ? "" : (v >= 5 ? "mid" : "low"), w = Math.max(4, v * 10);
+        var bruto = c.scores ? c.scores[p.key] : 0, naoSeAplica = bruto === null;
+        var v = Number(bruto || 0) || 0, cls = v >= 7 ? "" : (v >= 5 ? "mid" : "low"), w = Math.max(4, v * 10);
         var y = (a.why && a.why[p.key]) || (a.fonte === "ia" ? null : whyFrases(c.transcript || "", p));
         var why = (y && (y.texto || y.trecho))
-          ? '<div class="why">' + (y.texto ? "Por quê: " + esc(y.texto) : "") + (y.trecho ? ' <span class="tr">“' + esc(y.trecho) + "”</span>" : "") + "</div>"
-          : "";
+          ? '<div class="why">' + (y.texto ? (naoSeAplica ? "Não se aplica: " : "Por quê: ") + esc(y.texto) : "") + (y.trecho ? ' <span class="tr">“' + esc(y.trecho) + "”</span>" : "") + "</div>"
+          : (naoSeAplica ? '<div class="why">Não se aplica nesta ligação.</div>' : "");
+        if(naoSeAplica) return '<div class="score-row na"><span class="pname">' + esc(p.name) + '</span><span class="bar"></span><span class="pval" title="Não se aplica nesta ligação">—</span>' + why + "</div>";
         return '<div class="score-row"><span class="pname">' + esc(p.name) + '</span><span class="bar"><i class="' + cls + '" style="width:' + w + '%"></i></span><span class="pval">' + v.toFixed(1).replace(".", ",") + "</span>" + why + "</div>";
       }).join("");
     }
     function iaSeloHtml(c){
       var a = (c && c.analysis) || {};
-      if(a.fonte === "ia") return '<span class="pill ia">Análise da IA</span>' + (a.longa ? ' <span class="pill pend">Ligação longa: a IA leu o início e o fim</span>' : "");
+      if(a.fonte === "ia") return '<span class="pill ia">Análise da IA</span>' + (a.longa ? ' <span class="pill pend">Ligação longa: a IA leu o início e o fim</span>' : "")
+        + (iaPrecisa(c) ? ' <span class="pill pend">Feita com os critérios antigos: a IA vai refazer</span>' : "");
       return '<span class="pill frases">Análise por frases' + (iaConfigurada() && iaPrecisa(c) ? " — IA pendente" : "") + "</span>";
     }
     var IA_MOTIVOS = {
@@ -3243,14 +3299,14 @@ function testarIA() {
       calls.forEach(function(c){
         if(!iaTemTexto(c)) return;
         total++;
-        if(c.analysis && c.analysis.fonte === "ia") feitas++; else if(iaPrecisa(c)) naFila++;
+        if(iaPrecisa(c)) naFila++; else if(c.analysis && c.analysis.fonte === "ia") feitas++;
       });
       return { total: total, feitas: feitas, naFila: naFila };
     }
     function iaRelatorioSistema(){
       var linhas = [
         "Você é supervisor de vendas da NervoVision e treina o vendedor Gabriel. Ele liga para pessoas que pediram informação no WhatsApp sobre um suplemento para a visão. Muitos clientes são idosos.",
-        "Você recebe um resumo das análises que a IA fez das ligações dele: quantas fecharam, a média de cada critério (todas | as que fecharam | as que não fecharam), as objeções dos clientes, os porquês de notas baixas (B, nota até 4) e altas (A, nota 7 ou mais) e as listas do que melhorar e do que funcionou.",
+        "Você recebe um resumo das análises que a IA fez das ligações dele: quantas fecharam, a média de cada critério só nas ligações em que ele se aplica (todas | as que fecharam | as que não fecharam; \"—\" quando não se aplicou em nenhuma), as objeções dos clientes, os porquês de notas baixas (B, nota até 4) e altas (A, nota 7 ou mais) e as listas do que melhorar e do que funcionou.",
         "",
         "Escreva um relatório para o Gabriel, falando direto com ele (\"você...\"):",
         "1. Em \"maisErra\", até 5 pontos que ele mais erra, do mais importante para o menos importante. Em \"ponto\", um nome curto; em \"porque\", 1 ou 2 frases com a prova tirada do resumo (médias, porquês).",
@@ -3283,9 +3339,8 @@ function testarIA() {
       var fe = ia.filter(function(c){ return c.outcome === "fechou"; }), nf = ia.filter(function(c){ return c.outcome === "nao_fechou"; });
       var re = ia.filter(function(c){ return c.outcome === "retorno"; });
       function media(arr, k){
-        if(!arr.length) return "—";
-        var s = arr.reduce(function(t, c){ return t + (Number(c.scores[k]) || 0); }, 0);
-        return (Math.round(s / arr.length * 10) / 10).toFixed(1).replace(".", ",");
+        var m = mediaCriterio(arr, k); /* só onde o critério se aplica */
+        return m === null ? "—" : (Math.round(m * 10) / 10).toFixed(1).replace(".", ",");
       }
       var L = ["Ligações analisadas pela IA: " + ia.length + " (fechou: " + fe.length + "; ficou de retornar: " + re.length + "; não fechou: " + nf.length + ").",
                "", "Média de cada critério (todas | fecharam | não fecharam):"];
@@ -3300,8 +3355,8 @@ function testarIA() {
       PARAMS.forEach(function(p){
         var baixas = [], altas = [];
         ia.forEach(function(c){
-          var w = c.analysis.why && c.analysis.why[p.key], tx = iaTexto(w && w.texto, 160), v = Number(c.scores[p.key]) || 0;
-          if(!tx) return;
+          var w = c.analysis.why && c.analysis.why[p.key], tx = iaTexto(w && w.texto, 160), bruto = c.scores[p.key], v = Number(bruto) || 0;
+          if(!tx || bruto === null || bruto === undefined) return;
           if(v <= 4){ if(baixas.length < 3) baixas.push(tx); }
           else if(v >= 7 && altas.length < 2) altas.push(tx);
         });
@@ -3523,7 +3578,7 @@ function testarIA() {
        salvo. Ao publicar uma versão nova, some 1 ao número abaixo
        (1, 2, 3...): é ele que faz o aviso aparecer em quem está com a aba
        aberta, e aparece no rodapé e em Configurações como "Versão N". */
-    var APP_VERSION = "8";
+    var APP_VERSION = "9";
     var UPDATE_CHECK_MS = 10 * 60 * 1000, updateLastCheck = 0;
     function parseAppVersion(html){ var m = /var APP_VERSION = "(\d[^"]*)"/.exec(html || ""); return m ? m[1] : null; }
     function appVersionLabel(){ return "Versão " + APP_VERSION; }
