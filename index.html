@@ -247,6 +247,15 @@
         <span>🔄 Saiu uma versão nova do site, com correções. Atualize para usar.</span>
         <button type="button" class="btn primary" id="btnUpdateNow">Atualizar agora</button>
       </div>
+      <div class="update-bar" id="chaveBar" role="alert" hidden>
+        <span id="chaveBarTxt">Falta a chave de acesso neste aparelho.</span>
+        <button type="button" class="btn primary" id="btnIrChave">Abrir Configurações</button>
+      </div>
+      <div class="update-bar" id="recuperarBar" role="alert" hidden>
+        <span id="recuperarTxt">Há uma gravação que não foi salva.</span>
+        <button type="button" class="btn primary" id="btnRecuperar">Recuperar</button>
+        <button type="button" class="btn ghost" id="btnDescartarPerdida">Descartar</button>
+      </div>
       <main>
         <!-- ============ GRAVAR ============ -->
         <section class="view active" id="view-gravar">
@@ -331,7 +340,7 @@
               <div class="grow"><label class="f" for="fltSearch">Buscar cliente</label><input type="text" id="fltSearch" placeholder="Nome do cliente…" /></div>
             </div>
           </div>
-          <div class="local-warn" id="localSaveWarn" role="alert" hidden>⚠️ <strong>Ligação salva só neste aparelho.</strong> Ela <strong>não foi para a Planilha Google nem para o Drive</strong>. Para enviar, confira a conexão do Google na aba <strong>Configurações</strong> e atualize a página — com o Google conectado, as próximas ligações sobem automaticamente.</div>
+          <div class="local-warn" id="localSaveWarn" role="alert" hidden>⚠️ <strong>Ligação salva só neste aparelho.</strong> Ela ainda <strong>não foi para a Planilha Google nem para o Drive</strong>. Com o Google conectado, o site tenta enviar de novo sozinho: deixe esta página aberta, com internet. Se este aviso continuar, confira a conexão na aba <strong>Configurações</strong>.</div>
           <div class="local-warn" id="audioUploadWarn" role="alert" hidden>⚠️ <strong>A ligação foi salva na planilha, mas o áudio NÃO foi para o Google Drive.</strong> Confira na aba <strong>Configurações</strong>: (1) se o <strong>ID da pasta do Drive</strong> está certo; (2) se a pasta está <strong>compartilhada com a conta do Google que é dona do Apps Script</strong> (a conta onde o código foi colado). Enquanto isso, o áudio continua guardado só neste aparelho — abra a ligação e use o botão <strong>“Enviar áudio para o Drive”</strong> para tentar de novo.</div>
           <div class="card" id="callListCard"><div id="callList"></div></div>
         </section>
@@ -375,6 +384,8 @@
    Se o projeto do Apps Script não foi aberto de dentro da planilha,
    crie em Configurações do projeto → Propriedades do script a
    propriedade PLANILHA_ID com o ID da planilha (ou o link dela).
+   Crie lá também a CHAVE_ACESSO (12 caracteres ou mais): sem ela
+   ninguém lê, salva nem apaga ligação nenhuma por este endereço.
    ============================================================ */
 
 var ABA = "Ligacoes";
@@ -413,9 +424,25 @@ function saida_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+/* O endereço deste App da Web fica no código do site, que é público.
+   Por isso, abrir o link não mostra nada (Versão 4): as ligações só saem
+   pelo doPost, com a CHAVE_ACESSO. */
+function doGet(e) {
+  return saida_({ ok: false, erro: "chave", versao: VERSAO_SERVIDOR });
+}
+
+/* Confere a chave de acesso das ligações (não precisa da chave da Groq).
+   Devolve null quando o pedido pode seguir; senão, o erro. */
+function autorizar_(b) {
+  var chave = iaConfig_().chave;
+  if (chave.length &lt; 12) return { ok: false, erro: "config", versao: VERSAO_SERVIDOR };
+  if (typeof b.chave !== "string" || b.chave !== chave) return { ok: false, erro: "chave", versao: VERSAO_SERVIDOR };
+  return null;
+}
+
 /* Lista todas as ligações da planilha (o site lê daqui:
    Dashboard, comparativo de meses e Aprendizado) */
-function doGet(e) {
+function listarLigacoes_() {
   var sh = aba_();
   var valores = sh.getDataRange().getValues();
   var lista = [];
@@ -431,29 +458,77 @@ function doGet(e) {
       audioLink: r[15]
     });
   }
-  return saida_({ ok: true, versao: VERSAO_SERVIDOR, ligacoes: lista });
+  return { ok: true, versao: VERSAO_SERVIDOR, planilhaId: planilha_().getId(), ligacoes: lista };
 }
 
 function doPost(e) {
   var b = JSON.parse(e.postData.contents);
-  if (b.action === "salvarAudio")    return saida_(salvarAudio(b));
-  if (b.action === "excluirLigacao") return saida_(excluirLigacao(b));
+  /* estas conferem a chave de acesso e a da Groq lá dentro */
   if (b.action === "analisar")       return saida_(analisar_(b));
   if (b.action === "transcrever")    return saida_(transcrever_(b));
   if (b.action === "gerarRelatorio") return saida_(gerarRelatorio_(b));
   if (b.action === "lerRelatorio")   return saida_(lerRelatorio_(b));
+  var negado = autorizar_(b);
+  if (negado) return saida_(negado);
+  if (b.action === "listar")         return saida_(listarLigacoes_());
+  if (b.action === "salvarAudio")    return saida_(salvarAudio(b));
+  if (b.action === "excluirLigacao") return saida_(excluirLigacao(b));
   if (!b.action || b.action === "salvarLigacao") return saida_(salvarLigacao(b));
-  return saida_({ ok: false, erro: "acao" });
+  return saida_({ ok: false, erro: "acao", versao: VERSAO_SERVIDOR });
+}
+
+/* O id vira parte do HTML do site: só letras, números, hífen e _. */
+function idSeguro_(id) { return typeof id === "string" &amp;&amp; /^[A-Za-z0-9_-]{1,80}$/.test(id); }
+
+/* Salvar e excluir usam a mesma trava: uma linha apagada no meio de um
+   salvamento mudaria as linhas de lugar e gravaria por cima de outra
+   ligação. Sem conseguir a trava, não mexe em nada: o site tenta de novo. */
+function comTrava_(fn) {
+  var trava = LockService.getScriptLock();
+  if (!trava.tryLock(30000)) return { ok: false, erro: "ocupado", versao: VERSAO_SERVIDOR };
+  try {
+    var r = fn();
+    SpreadsheetApp.flush();
+    return r;
+  } finally {
+    trava.releaseLock();
+  }
+}
+
+/* Números das linhas desta ligação. Pode haver mais de uma: antes da
+   Versão 4, dois salvamentos ao mesmo tempo criavam linhas repetidas. */
+function linhasDaLigacao_(sh, id) {
+  var achadas = [], ultima = sh.getLastRow();
+  if (ultima &lt; 2) return achadas;
+  var ids = sh.getRange(1, 1, ultima, 1).getValues();
+  for (var i = 1; i &lt; ids.length; i++) {
+    if (String(ids[i][0]) === String(id)) achadas.push(i + 1);
+  }
+  return achadas;
 }
 
 /* Grava a ligação como uma linha na planilha (cria ou atualiza
-   pelo id). Se vier áudio em base64, salva no Drive antes e
-   guarda o link na própria linha. */
+   pelo id; se houver linhas repetidas, atualiza todas). Se vier
+   áudio em base64, salva no Drive antes e guarda o link na própria
+   linha. O site manda jaNaPlanilha quando a ligação já esteve aqui:
+   se a linha não existe mais, ela foi excluída em outro aparelho e
+   não é criada de novo. */
 function salvarLigacao(b) {
-  var audioLink = b.audioLink || "";
+  if (!idSeguro_(b.id)) return { ok: false, erro: "id", versao: VERSAO_SERVIDOR };
+  return comTrava_(function () { return gravarLigacao_(b); });
+}
+function gravarLigacao_(b) {
+  var sh = aba_();
+  var linhas = linhasDaLigacao_(sh, b.id);
+  if (!linhas.length &amp;&amp; b.jaNaPlanilha === true) return { ok: false, erro: "excluida", versao: VERSAO_SERVIDOR };
+  var guardado = "";
+  linhas.forEach(function (n) { if (!guardado) guardado = String(sh.getRange(n, 16).getValue() || ""); });
+  var audioLink = b.audioLink || guardado;
   var audioError = "";
   var pastaId = "";
-  if (b.audioBase64) {
+  /* O áudio que já está no Drive não é guardado outra vez: acontece quando
+     o site reenvia porque a resposta do primeiro envio não chegou. */
+  if (b.audioBase64 &amp;&amp; !guardado) {
     /* Se o envio do áudio falhar, a ligação AINDA é salva na
        planilha, sem o link do áudio, e o motivo volta para o
        site no campo audioError — a ligação não se perde. */
@@ -466,18 +541,9 @@ function salvarLigacao(b) {
     b.transcricao, b.resultado, b.nota, b.notas, b.objecoes,
     b.analise, b.pagamento, b.motivoFrustracao || "",
     b.obsFrustracao || "", b.analiseFrustracao || "", audioLink];
-  var sh = aba_();
-  var ultima = Math.max(sh.getLastRow(), 1);
-  var ids = sh.getRange(1, 1, ultima, 1).getValues();
-  for (var i = 1; i &lt; ids.length; i++) {
-    if (String(ids[i][0]) === String(b.id)) {
-      if (!audioLink) linha[15] = sh.getRange(i + 1, 16).getValue();
-      sh.getRange(i + 1, 1, 1, linha.length).setValues([linha]);
-      return { ok: true, id: b.id, audioLink: linha[15], audioError: audioError, pastaId: pastaId };
-    }
-  }
-  sh.appendRow(linha);
-  return { ok: true, id: b.id, audioLink: audioLink, audioError: audioError, pastaId: pastaId };
+  if (!linhas.length) sh.appendRow(linha);
+  linhas.forEach(function (n) { sh.getRange(n, 1, 1, linha.length).setValues([linha]); });
+  return { ok: true, id: b.id, audioLink: audioLink, audioError: audioError, pastaId: pastaId, versao: VERSAO_SERVIDOR };
 }
 
 /* Devolve a pasta do Drive onde os áudios são salvos. Se o ID
@@ -510,14 +576,38 @@ function salvarAudio(b) {
   return { ok: true, id: b.id, fileId: arq.getId(), link: arq.getUrl(), pastaId: pasta.getId() };
 }
 
+/* Apaga a ligação: todas as linhas com o id (de baixo para cima, para os
+   números das outras não mudarem) e o áudio dela no Drive. */
 function excluirLigacao(b) {
-  var sh = aba_();
-  var ultima = Math.max(sh.getLastRow(), 1);
-  var ids = sh.getRange(1, 1, ultima, 1).getValues();
-  for (var i = 1; i &lt; ids.length; i++) {
-    if (String(ids[i][0]) === String(b.id)) { sh.deleteRow(i + 1); break; }
-  }
-  return { ok: true, id: b.id };
+  if (typeof b.id !== "string" || !b.id) return { ok: false, erro: "pedido", versao: VERSAO_SERVIDOR };
+  return comTrava_(function () {
+    var sh = aba_(), linhas = linhasDaLigacao_(sh, b.id), links = [];
+    for (var i = linhas.length - 1; i &gt;= 0; i--) {
+      links.push(sh.getRange(linhas[i], 16).getValue());
+      sh.deleteRow(linhas[i]);
+    }
+    return { ok: true, id: b.id, apagadas: linhas.length, audiosNaLixeira: descartarAudios_(b.id, links), versao: VERSAO_SERVIDOR };
+  });
+}
+
+/* O áudio excluído deixa de abrir pelo link e vai para a lixeira do Drive
+   (dá para restaurar por 30 dias). Só o arquivo que o próprio site
+   guardou, que tem o id da ligação no nome. */
+function descartarAudios_(id, links) {
+  var vistos = {}, n = 0;
+  links.forEach(function (link) {
+    var m = /\/d\/([a-zA-Z0-9_-]+)/.exec(String(link || "")) || /[?&amp;]id=([a-zA-Z0-9_-]+)/.exec(String(link || ""));
+    if (!m || vistos[m[1]]) return;
+    vistos[m[1]] = 1;
+    try {
+      var arq = DriveApp.getFileById(m[1]);
+      if (arq.getName().indexOf(id) === -1) return;
+      try { arq.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.EDIT); } catch (err) {}
+      arq.setTrashed(true);
+      n++;
+    } catch (err) {}
+  });
+  return n;
 }
 
 /* ==== Análise por IA (Groq) — início ====
@@ -529,7 +619,7 @@ function excluirLigacao(b) {
    Opcional: GROQ_MODELO (padrão: openai/gpt-oss-120b).
    O site manda as instruções e o formato da resposta; aqui o pedido é
    conferido, os números longos são escondidos e a Groq é chamada. */
-var VERSAO_SERVIDOR = 3;
+var VERSAO_SERVIDOR = 4;
 var ABA_IA = "AnalisesIA";
 var CAB_IA = ["id", "hash", "resultado", "data", "analise", "longa"];
 var ABA_RELATORIO = "Relatorio";
@@ -560,14 +650,26 @@ function tem_(obj, k) { return typeof k === "string" &amp;&amp; Object.prototype
 
 /* Esconde números longos antes de mandar o texto à Groq: CPF,
    telefone, CEP e cartão, com algarismos (8 ou mais, com espaço,
-   ponto, hífen ou parênteses entre eles) ou ditados por extenso
-   (7 ou mais números seguidos). Datas com barra e preços ficam. */
+   ponto, vírgula, hífen, parênteses ou "e" entre eles) ou ditados por
+   extenso (7 ou mais números seguidos). Datas com barra e listas de
+   preços ("297, 397 e 497") ficam. */
 var NUM_PALAVRA_ = "(?:zero|uma?|duas|dois|tr[eê]s|quatro|cinco|seis|meia|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos|mil|\\d+)";
-var RE_ALGARISMOS_ = /\(?\d(?:[\s.\-()]*\d){7,}/g;
+var RE_ALGARISMOS_ = /\(?\d(?:(?:[\s.,;\-()]|\be\b)*\d){7,}/g;
 var RE_EXTENSO_ = new RegExp("\\b" + NUM_PALAVRA_ + "\\b(?:[\\s,.;\\-]+(?:e\\s+)?" + NUM_PALAVRA_ + "\\b){6,}", "gi");
+/* Só preços do kit (247, 297, 1.297...), com ou sem os centavos. */
+function soPrecos_(t) {
+  var grupos = t.match(/\d+/g) || [], anterior = false;
+  return grupos.every(function (g) {
+    if (/^[1-9]\d?(?:47|57|97|00|50)$/.test(g)) { anterior = true; return true; }
+    var centavos = anterior &amp;&amp; /^(?:00|50|90|97|99)$/.test(g);
+    anterior = false;
+    return centavos;
+  });
+}
 function mascarar_(s) {
   if (typeof s !== "string") return "";
-  return s.replace(RE_ALGARISMOS_, "[número oculto]").replace(RE_EXTENSO_, "[número oculto]");
+  return s.replace(RE_ALGARISMOS_, function (t) { return soPrecos_(t) ? t : "[número oculto]"; })
+    .replace(RE_EXTENSO_, "[número oculto]");
 }
 
 /* Ligação longa demais: manda o início e o fim. */
@@ -748,8 +850,9 @@ var MAX_AUDIO_BYTES = 24 * 1024 * 1024;
 var EXT_AUDIO = { "audio/webm": "webm", "video/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "video/mp4": "mp4",
   "audio/x-m4a": "m4a", "audio/m4a": "m4a", "audio/aac": "m4a", "audio/mpeg": "mp3", "audio/mp3": "mp3",
   "audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav", "audio/flac": "flac", "audio/x-flac": "flac" };
-var DICA_AUDIO = "Ligação de vendas em português do Brasil entre o vendedor Gabriel e um cliente. " +
-  "Produto NervoVision, sublingual. Pagamento na entrega, frete, CEP, CPF, Pix.";
+/* Sem o campo "prompt" (Versão 4): a dica que ia nele ("Pagamento na
+   entrega, frete, CEP, CPF, Pix") era repetida pela Groq nos trechos de
+   silêncio e entrava na transcrição como se alguém tivesse falado. */
 function transcrever_(b) {
   var cfg = iaConfig_();
   var negado = iaAutorizar_(b, cfg);
@@ -764,7 +867,7 @@ function transcrever_(b) {
   var resp;
   try {
     resp = UrlFetchApp.fetch(GROQ_URL_AUDIO, { method: "post", headers: { Authorization: "Bearer " + cfg.groq },
-      payload: { file: arquivo, model: GROQ_MODELO_AUDIO, language: "pt", response_format: "json", temperature: "0", prompt: DICA_AUDIO },
+      payload: { file: arquivo, model: GROQ_MODELO_AUDIO, language: "pt", response_format: "json", temperature: "0" },
       muteHttpExceptions: true });
   } catch (err) {
     return { ok: false, erro: "groq" };
@@ -870,14 +973,16 @@ function testarIA() {
           </div>
 
           <div class="card">
-            <h3>3. Análise por IA (Groq, grátis)</h3>
+            <h3>3. Chave de acesso e análise por IA (Groq, grátis)</h3>
             <p class="hint" style="margin-top:0">A IA lê a transcrição de cada ligação e dá a nota de cada parâmetro com o porquê, o que funcionou, o que melhorar e as objeções. Enquanto ela não responde (ou se falhar), vale a análise por frases. CPF e telefone são escondidos antes de ir para a IA.</p>
+            <p class="hint"><strong>A chave de acesso também protege as ligações:</strong> com o código novo no Apps Script, só o aparelho com a chave lê, salva ou exclui na planilha. Sem a chave, o que for salvo fica guardado no aparelho e sobe quando ela for salva.</p>
             <ol style="margin:6px 0 10px 18px; padding:0">
               <li>Crie a chave grátis da Groq em <strong>console.groq.com</strong> → <strong>API Keys</strong> → <strong>Create API Key</strong> e copie.</li>
               <li>No Apps Script, troque o código antigo pelo código do passo 1 (botão “Copiar código do Apps Script”) e salve.</li>
               <li>No Apps Script, abra <strong>Configurações do projeto</strong> (engrenagem) → <strong>Propriedades do script</strong> e adicione duas: <code>GROQ_API_KEY</code> (a chave da Groq) e <code>CHAVE_ACESSO</code> (uma senha sua, com 12 caracteres ou mais).</li>
               <li><strong>Implantar → Gerenciar implantações</strong> → lápis (Editar) → Versão: <strong>Nova versão</strong> → <strong>Implantar</strong>. O link do Web App continua o mesmo.</li>
               <li>Aqui embaixo, digite a mesma <code>CHAVE_ACESSO</code> e salve. Faça isso em cada aparelho (computador e celular).</li>
+              <li>Na planilha do Google, clique em <strong>Compartilhar</strong> e deixe o acesso geral como <strong>Restrito</strong>. A conta que é dona do Apps Script precisa ser dona ou editora da planilha.</li>
             </ol>
             <p class="hint">Para conferir a Groq: no editor do Apps Script, escolha a função <strong>testarIA</strong> e clique em <strong>Executar</strong>; o registro mostra se ela respondeu e os limites da conta.</p>
             <div class="key-box" id="iaChaveBox" hidden></div>
@@ -967,6 +1072,19 @@ function testarIA() {
       </div>
     </dialog>
 
+    <!-- ============ GRAVAR COM UMA LIGAÇÃO AINDA NÃO SALVA ============ -->
+    <dialog id="rascunhoDialog" aria-label="Ligação anterior não salva">
+      <div class="dlg-in">
+        <h3 style="margin-top:0">A ligação anterior ainda não foi salva</h3>
+        <p id="rascTexto">Ela está no formulário “Dados da ligação”. O que fazer com ela antes de gravar a próxima?</p>
+        <div class="row" style="margin-top:14px">
+          <button type="button" class="btn primary" id="btnRascSalvar">Salvar e gravar</button>
+          <button type="button" class="btn danger" id="btnRascDescartar">Descartar e gravar</button>
+          <button type="button" class="btn ghost" id="btnRascVoltar">Voltar</button>
+        </div>
+      </div>
+    </dialog>
+
     <div class="toast" id="toast" role="status"></div>
 
     <script>
@@ -980,7 +1098,9 @@ function testarIA() {
        ===================================================================== */
     var GAS_URL = "https://script.google.com/macros/s/AKfycbwufWkiFztTbFOaD74tPchsh_CjhNmejNF7Lnfrk_R0tVfaIz2a3tq76p_GgPMMJ5K3/exec";
     var GAS_DRIVE_FOLDER_ID = "1lbrsaEg5KcKc667xdv8k7e7lxjAevDKw";
-    var GAS_SHEET_ID = "195boCup-m7HAlyLB25HxlDxdvavAIh_x6FQ0XERa9Wo";
+    /* O ID da planilha não fica mais aqui: este código é público. Com a chave
+       de acesso, o Apps Script (versão 4) manda o ID junto com a lista. */
+    var GAS_SHEET_ID = "";
 
     /* ---------------- utilidades ---------------- */
     function $(id){ return document.getElementById(id); }
@@ -995,6 +1115,23 @@ function testarIA() {
     function toast(msg){ var t = $("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(function(){ t.classList.remove("show"); }, 3200); }
     function download(name, blob){ var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 600); }
     function norm(s){ return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+    /* Texto que ninguém falou (Versão 10). Até a Versão 9, cada pedaço de
+       áudio ia para a Groq com uma dica de vocabulário, e nos trechos de
+       silêncio o Whisper escrevia a própria dica, com variações ("CPF, PQ").
+       Ele também inventa créditos de legenda no silêncio. Os dois saem do
+       texto; o resto fica exatamente como está. */
+    var TEXTO_INVENTADO = [
+      /P(?:agamento|regunta) na entrega,? frete,? CEP(?:[,\s]+(?:CPF|Pix|Pox|Pax|PQ)\b)*\.?/gi,
+      /Ligação de vendas em português do Brasil entre o vendedor Gabriel e um cliente\.?/gi,
+      /Produto NervoVision, sublingual\./gi,
+      /(?:Transcrição e )?Legendas? (?:por |pela comunidade |pela comunidade de )?(?:S[ôo]nia Ruberti|Adriana Zanotto|Amara\.org|Pedro Negri)\.?/gi
+    ];
+    function limparTranscricao(texto){
+      var t = String(texto || ""), marca = "\u0000";
+      TEXTO_INVENTADO.forEach(function(re){ t = t.replace(re, marca); });
+      if(t.indexOf(marca) === -1) return String(texto || "");
+      return t.replace(/\s*\u0000[\s\u0000]*/g, " ").trim();
+    }
     function countHits(text, words){ var t = norm(text), n = 0; words.forEach(function(w){ var i = t.indexOf(norm(w)); while(i !== -1){ n++; i = t.indexOf(norm(w), i + 1); } }); return n; }
     function hasAny(text, words){ return countHits(text, words) > 0; }
     /* Transcrição com menos de 40 palavras não sustenta uma análise de
@@ -1003,8 +1140,10 @@ function testarIA() {
     function wordCount(text){ var t = String(text || "").trim(); return t ? t.split(/\s+/).filter(function(w){ return w.length; }).length : 0; }
     function isShortTranscript(text){ return wordCount(text) < 40; }
     function shortWarnHtml(){ return '<div class="short-warn" role="alert">⚠️ <strong>Transcrição muito curta para uma análise detalhada</strong> — grave uma ligação real ou cole a transcrição completa. Com tão pouco texto não dá para avaliar a conversa: qualquer nota ou texto automático desta tela <strong>não é uma avaliação real</strong> desta ligação.</div>'; }
-    function localWarnHtml(){ return '<div class="local-warn" role="alert">⚠️ <strong>Ligação salva só neste aparelho.</strong> Ela <strong>não foi para a Planilha Google nem para o Drive</strong>. Para enviar, confira a conexão do Google na aba <strong>Configurações</strong> e atualize a página.</div>'; }
-    function showLocalOnlyWarning(){ var b = $("localSaveWarn"); if(b) b.hidden = false; var d = $("detailLocalWarn"); if(d) d.innerHTML = localWarnHtml(); }
+    function localWarnHtml(){ return '<div class="local-warn" role="alert">⚠️ <strong>Ligação salva só neste aparelho.</strong> Ela ainda <strong>não foi para a Planilha Google nem para o Drive</strong>. Com o Google conectado, o site tenta enviar de novo sozinho: deixe esta página aberta, com internet. Se este aviso continuar, confira a conexão na aba <strong>Configurações</strong>.</div>'; }
+    function showLocalOnlyWarning(){ if(gasOn() && !pendTemSalvar()) return; /* já subiu numa nova tentativa */ var b = $("localSaveWarn"); if(b) b.hidden = false; var d = $("detailLocalWarn"); if(d) d.innerHTML = localWarnHtml(); }
+    /* Tudo o que foi salvo aqui já está na planilha: tira o aviso. */
+    function hideLocalOnlyWarning(){ if(!gasOn() || pendTemSalvar()) return; var b = $("localSaveWarn"); if(b) b.hidden = true; var d = $("detailLocalWarn"); if(d) d.innerHTML = ""; }
     /* A ligação foi salva na planilha, mas o áudio não subiu para o
        Drive (pasta não encontrada ou sem permissão): aviso claro com
        o que conferir, em vez de falhar em silêncio. */
@@ -1106,7 +1245,13 @@ function testarIA() {
       while((m = re.exec(t)) !== null){ last = m.index; }
       return last;
     }
-    function detectOutcome(text){
+    /* Versão 10: anotar CPF e CEP não basta. Se o cliente adia na parte final
+       ("te dou um retorno", "vou pensar") e ninguém confirma o compromisso de
+       pagar no fim, a ligação ficou de retornar. antiga = a regra de antes,
+       usada só para reconhecer o "Fechou" que ela marcou (falsoFechou). */
+    var OUTCOME_ADIOU = ["retorno", "retornar", "adiar", "vou pensar", "preciso pensar"];
+    var OUTCOME_COMPROMISSO = ["compromisso", "confirmo", "me comprometo"];
+    function detectOutcome(text, antiga){
       if(!text || !String(text).trim()) return null;
       var t = norm(text), len = t.length;
       var dados = 0, chave = false, fimDados = -1, fimRetorno = -1;
@@ -1120,6 +1265,8 @@ function testarIA() {
       OUTCOME_RETORNO.forEach(function(w){ var i = lastWordIndex(t, w); if(i > fimRetorno) fimRetorno = i; });
       /* combinou de retornar já na parte final da conversa (últimos 40%) */
       var retornoNoFim = fimRetorno >= 0 && fimRetorno >= len * 0.6;
+      function depoisDe(palavras, parte){ return palavras.some(function(w){ return lastWordIndex(t, w) >= len * parte; }); }
+      if(!antiga && depoisDe(OUTCOME_ADIOU, 0.8) && !depoisDe(OUTCOME_COMPROMISSO, 0.75)) return "retorno";
       if(chave && dados >= 3) return "fechou";
       if(chave && dados >= 2 && !(retornoNoFim && fimRetorno > fimDados)) return "fechou";
       if(retornoNoFim) return "retorno";
@@ -1138,9 +1285,32 @@ function testarIA() {
        detecção automática atual (ou foram escolhidos à mão depois dela).
        Ligações salvas antes não têm a marca e são conferidas sozinhas uma
        vez (autoCheckSavedCalls); depois disso a ferramenta não mexe mais. */
-    var VERSAO_RESULTADO = 2;
+    var VERSAO_RESULTADO = 3; /* 3 = regra do adiamento no fim (Versão 10) */
     function needsAutoCheck(c){
-      return !!(c && c.transcript && String(c.transcript).trim()) && !(c.analysis && c.analysis.versaoResultado >= VERSAO_RESULTADO);
+      return !!(c && c.transcript && String(c.transcript).trim()) && !(c.analysis && c.analysis.versaoResultado >= 2);
+    }
+    /* "Fechou" marcado sozinho pela regra anterior em ligação que o cliente
+       adiou. Não mexe em venda paga, com frustração anotada ou com o
+       resultado escolhido à mão. */
+    function falsoFechou(c){
+      return !!(c && c.fechouSozinho && c.outcome === "fechou" && c.analysis && !c.analysis.resultadoManual && (Number(c.analysis.versaoResultado) || 0) < VERSAO_RESULTADO
+        && (!c.paymentStatus || c.paymentStatus === "pendente" || c.paymentStatus === "na")
+        && !c.frustrateReason && !c.frustrateNotes && !c.frustrateAnalysis
+        && String(c.transcript || "").trim() && detectOutcome(c.transcript) !== "fechou");
+    }
+    /* Troca a análise da ligação sem perder a marca de que o resultado foi
+       escolhido à mão (resultadoManual). */
+    function trocarAnalise(c, res){
+      var manual = !!(c.analysis && c.analysis.resultadoManual);
+      c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
+      if(manual) c.analysis.resultadoManual = true;
+    }
+    /* O resultado foi escolhido à mão? Ligações salvas antes da marca: sem
+       texto não havia o que detectar, então um resultado diferente do padrão
+       do formulário só pode ter sido escolhido. */
+    function resultadoEscolhido(c, textoAntes){
+      var a = c.analysis || {};
+      return !!a.resultadoManual || (!String(textoAntes || "").trim() && c.outcome !== "nao_fechou" && a.versaoResultado >= 2);
     }
     /* A versão antiga deixava "Fechou" sozinha em quase toda ligação. A
        conferência só desfaz esse "Fechou" quando nada indica venda: nenhum
@@ -1278,8 +1448,26 @@ function testarIA() {
     var LS_CALLS = "aa_calls_v2", LS_CFG = "aa_cfg_v2";
     var calls = [];
     try { calls = JSON.parse(localStorage.getItem(LS_CALLS) || "[]"); } catch(e){ calls = []; }
-    function persist(){ try { localStorage.setItem(LS_CALLS, JSON.stringify(calls)); } catch(e){ toast("Espaço do navegador cheio — exporte um backup em Configurações."); }
+    var persistOk = true; /* a última gravação no aparelho coube */
+    function persist(){ try { localStorage.setItem(LS_CALLS, JSON.stringify(calls)); persistOk = true; } catch(e){ persistOk = false; toast("Espaço do navegador cheio — exporte um backup em Configurações."); }
       if(typeof iaAvisar === "function") iaAvisar(); }
+    /* Duas abas do site abertas no mesmo navegador (Versão 10): quando a
+       outra grava, esta passa a ter a mesma lista. Sem isso, a próxima
+       gravação daqui apagaria do aparelho o que a outra salvou e ainda não
+       subiu. Os objetos são atualizados no lugar: uma tela aberta ou um
+       envio em andamento continua apontando para a ligação certa. */
+    window.addEventListener("storage", function(ev){
+      if(!ev || ev.key !== LS_CALLS || !persistOk) return;
+      var novas; try { novas = JSON.parse(localStorage.getItem(LS_CALLS) || "null"); } catch(e){ return; }
+      if(!Array.isArray(novas)) return;
+      var aqui = {}; calls.forEach(function(c){ aqui[c.id] = c; });
+      calls = novas.map(function(n){
+        var c = aqui[n.id]; if(!c) return n;
+        Object.keys(c).forEach(function(k){ if(!(k in n)) delete c[k]; });
+        return Object.assign(c, n);
+      });
+      renderAll();
+    });
 
     /* Áudio no IndexedDB (o localStorage não aguenta arquivos de áudio) */
     var idb = null;
@@ -1290,25 +1478,34 @@ function testarIA() {
       rq.onsuccess = function(){ idb = rq.result; res(idb); };
       rq.onerror = function(){ rej(rq.error); };
     }); }
-    function idbPut(id, blob){ return idbOpen().then(function(db){ return new Promise(function(res, rej){ var tx = db.transaction("audio", "readwrite"); tx.objectStore("audio").put(blob, id); tx.oncomplete = res; tx.onerror = function(){ rej(tx.error); }; }); }).catch(function(){ /* sem IDB, segue sem áudio salvo */ }); }
+    /* devolve true se guardou; false se não deu (sem IDB ou sem espaço): segue sem o áudio salvo */
+    function idbPut(id, blob){ return idbOpen().then(function(db){ return new Promise(function(res, rej){ var tx = db.transaction("audio", "readwrite"); tx.objectStore("audio").put(blob, id); tx.oncomplete = function(){ res(true); }; tx.onerror = tx.onabort = function(){ rej(tx.error); }; }); }).catch(function(){ return false; }); }
     function idbGet(id){ return idbOpen().then(function(db){ return new Promise(function(res){ var rq = db.transaction("audio").objectStore("audio").get(id); rq.onsuccess = function(){ res(rq.result || null); }; rq.onerror = function(){ res(null); }; }); }).catch(function(){ return null; }); }
     function idbDel(id){ return idbOpen().then(function(db){ var tx = db.transaction("audio", "readwrite"); tx.objectStore("audio").delete(id); }).catch(function(){}); }
+    /* todas as chaves que começam com o prefixo (os pedaços de uma gravação) */
+    function idbFaixa(prefixo){ return IDBKeyRange.bound(prefixo, prefixo + "\uffff"); }
+    function idbListar(prefixo){ return idbOpen().then(function(db){ return new Promise(function(res){ var rq = db.transaction("audio").objectStore("audio").getAll(idbFaixa(prefixo)); rq.onsuccess = function(){ res(rq.result || []); }; rq.onerror = function(){ res([]); }; }); }).catch(function(){ return []; }); }
+    function idbDelFaixa(prefixo){ return idbOpen().then(function(db){ return new Promise(function(res, rej){ var tx = db.transaction("audio", "readwrite"); tx.objectStore("audio").delete(idbFaixa(prefixo)); tx.oncomplete = function(){ res(true); }; tx.onerror = tx.onabort = function(){ rej(tx.error); }; }); }).catch(function(){ return false; }); }
 
     /* ---------------- Google Apps Script (Planilha + Drive) ---------------- */
     function getCfg(){ var c = { gasUrl: GAS_URL, driveFolderId: GAS_DRIVE_FOLDER_ID, sheetId: GAS_SHEET_ID };
       try { var saved = JSON.parse(localStorage.getItem(LS_CFG) || "null");
-        if(saved && saved.gasUrl) c = { gasUrl: saved.gasUrl, driveFolderId: saved.driveFolderId || "", sheetId: saved.sheetId || "" }; } catch(e){}
+        if(saved && saved.gasUrl) c = { gasUrl: saved.gasUrl, driveFolderId: saved.driveFolderId || "", sheetId: saved.sheetId || GAS_SHEET_ID }; } catch(e){}
       return c; }
     function gasOn(){ return !!getCfg().gasUrl; }
     function gasRowToCall(r){
       function pj(v, fb){ try { var x = (typeof v === "string") ? JSON.parse(v) : v; return (x == null) ? fb : x; } catch(e){ return fb; } }
       var dISO = r.data || "";
       if(isNaN(new Date(dISO))) dISO = new Date().toISOString();
-      return { id: String(r.id), dateISO: dISO, clientName: r.cliente || "", clientPhone: r.telefone || "",
-        durationSec: Number(r.duracao) || 0, transcript: r.transcricao || "", outcome: r.resultado || "retorno",
+      var bruto = String(r.transcricao || "");
+      var c = { id: String(r.id), dateISO: dISO, clientName: String(r.cliente || ""), clientPhone: String(r.telefone || ""),
+        durationSec: Number(r.duracao) || 0, transcript: limparTranscricao(bruto), outcome: r.resultado || "retorno",
         overall: Number(r.nota) || 0, scores: pj(r.notas, {}), objections: pj(r.objecoes, []), analysis: pj(r.analise, {}),
         paymentStatus: r.pagamento || "pendente", frustrateReason: r.motivoFrustracao || "", frustrateNotes: r.obsFrustracao || "",
         frustrateAnalysis: r.analiseFrustracao || "", audioUrl: r.audioLink || "", hasAudio: false, remote: true };
+      /* foi a regra antiga, lendo o texto com a dica, que pôs "Fechou"? (falsoFechou) */
+      if(c.outcome === "fechou" && (Number(c.analysis.versaoResultado) || 0) < VERSAO_RESULTADO && detectOutcome(bruto, true) === "fechou") c.fechouSozinho = true;
+      return c;
     }
     function blobToB64(blob){ return new Promise(function(res){ var fr = new FileReader();
       fr.onload = function(){ res(String(fr.result || "").split(",")[1] || ""); };
@@ -1317,20 +1514,185 @@ function testarIA() {
        tem áudio local e ainda não está no Drive, envia o áudio junto
        (base64) e guarda o link devolvido pelo Apps Script. Com semAudio
        (análise da IA), manda só os dados: o Apps Script mantém o link do
-       áudio que já estiver na planilha. */
+       áudio que já estiver na planilha.
+       Um envio de cada vez por ligação (Versão 10): o 1º envio de uma
+       ligação nova leva o áudio e demora; a análise da IA fica pronta antes
+       e é salva sem áudio. O Apps Script grava a linha inteira quando cada
+       pedido termina, então o envio com áudio, terminando depois, gravava a
+       análise por frases por cima da análise da IA (ligação longa de 21/12).
+       Agora o próximo envio da mesma ligação espera o anterior terminar
+       (dando certo ou não) e monta os dados na hora de sair, já com a
+       análise e o link do áudio mais novos. */
+    var gasEnviosPorId = {};
+    function gasNaFila(id, fn){
+      function vez(){
+        /* a mesma ordem vale entre duas abas do site abertas ao mesmo tempo */
+        return (navigator.locks && navigator.locks.request) ? navigator.locks.request("aa-envio-" + id, function(){ return fn(); }) : fn();
+      }
+      var envio = (gasEnviosPorId[id] || Promise.resolve()).then(vez).catch(function(){ return false; }).then(function(ok){
+        if(gasEnviosPorId[id] === envio) delete gasEnviosPorId[id];
+        return ok;
+      });
+      gasEnviosPorId[id] = envio;
+      return envio;
+    }
+
+    /* -------- o que falta enviar (Versão 10) --------
+       Antes, um envio que falhava não era refeito: a ligação salva sem
+       internet ficava só no aparelho, a edição voltava ao valor antigo na
+       próxima abertura e a exclusão não chegava à planilha. Agora cada
+       salvamento e cada exclusão ficam anotados no aparelho até o Apps
+       Script responder ok:true. O site refaz os envios sozinho: ao abrir,
+       quando a internet volta, quando a aba volta a ser usada e depois de
+       cada falha, com espera crescente. A anotação guarda uma ficha: o envio
+       só apaga a ficha que ele levou, então uma edição feita no meio do
+       caminho continua pendente. */
+    var LS_PENDENTES = "aa_pendentes";
+    var REENVIO_ESPERAS = [1, 2, 5, 10, 10, 30, 60, 120]; /* minutos */
+    var REENVIO_AUDIOS = 3; /* tentativas de mandar só o áudio, a cada abertura do site */
+    var reenvio = { rodando: false, timer: null, falhas: 0, em: 0, falhasDe: {}, audios: {} };
+    var pendMemoria = { salvar: {}, excluir: {} }; /* só se o navegador não deixar guardar */
+    function pendLer(){
+      try { var p = JSON.parse(localStorage.getItem(LS_PENDENTES) || "{}") || {}; return { salvar: p.salvar || {}, excluir: p.excluir || {} }; }
+      catch(e){ return pendMemoria; }
+    }
+    function pendMudar(fn){ var p = pendLer(); fn(p); pendMemoria = p; try { localStorage.setItem(LS_PENDENTES, JSON.stringify(p)); } catch(e){} }
+    function pendTemSalvar(){ var p = pendLer(); return calls.some(function(c){ return p.salvar[c.id]; }); }
+    function pendMarcarSalvar(id){ pendMudar(function(p){ p.salvar[id] = uid(); }); gasMexidaEm[id] = ++gasPasso; }
+    /* Áudio que está neste aparelho e ainda não foi para o Drive. */
+    function pendDeveAudio(c){ return !!c.hasAudio && !c.audioUrl && (reenvio.audios[c.id] || 0) < REENVIO_AUDIOS; }
+    /* Contador de passos (e não a hora): diz o que veio antes, uma leitura
+       da planilha ou uma mudança feita neste aparelho. */
+    var gasPasso = 0, gasMexidaEm = {}, gasExcluidasEm = {};
+
+    function reenvioAgendar(doZero){
+      if(reenvio.rodando || gasAcesso || !gasOn()) return;
+      if(reenvio.timer && !doZero) return;
+      if(reenvio.timer) clearTimeout(reenvio.timer);
+      if(doZero) reenvio.falhas = 0;
+      reenvio.timer = setTimeout(function(){ reenvio.timer = null; reenviarPendentes(); }, REENVIO_ESPERAS[Math.min(reenvio.falhas++, REENVIO_ESPERAS.length - 1)] * 60000);
+    }
+    /* Refaz os envios que faltam, um por vez: primeiro as exclusões, depois
+       as ligações que falharam menos. Três falhas seguidas param a rodada (o
+       problema é a conexão, não a ligação). */
+    function reenviarPendentes(){
+      if(reenvio.rodando || gasAcesso || !gasOn()) return Promise.resolve();
+      if(reenvio.timer){ clearTimeout(reenvio.timer); reenvio.timer = null; }
+      var p = pendLer(), itens = Object.keys(p.excluir).map(function(id){ return { id: id, excluir: true }; });
+      itens = itens.concat(calls.filter(function(c){ return p.salvar[c.id] || pendDeveAudio(c); })
+        .map(function(c){ return { id: c.id, falhas: reenvio.falhasDe[c.id] || 0 }; })
+        .sort(function(a, b){ return a.falhas - b.falhas; }))
+        .filter(function(x){ return !gasEnviosPorId[x.id]; });
+      if(!itens.length){ hideLocalOnlyWarning(); return Promise.resolve(); }
+      reenvio.rodando = true; reenvio.em = Date.now();
+      var seguidas = 0;
+      return itens.reduce(function(antes, x){
+        return antes.then(function(){
+          if(seguidas >= 3 || gasAcesso) return;
+          return reenviarUm(x).then(function(ok){
+            if(ok){ seguidas = 0; delete reenvio.falhasDe[x.id]; }
+            else { seguidas++; reenvio.falhasDe[x.id] = (reenvio.falhasDe[x.id] || 0) + 1; }
+          });
+        });
+      }, Promise.resolve()).then(function(){
+        reenvio.rodando = false;
+        var q = pendLer();
+        if(pendTemSalvar()) showLocalOnlyWarning(); else hideLocalOnlyWarning();
+        if(Object.keys(q.excluir).length || calls.some(function(c){ return q.salvar[c.id] || pendDeveAudio(c); })) reenvioAgendar();
+        else reenvio.falhas = 0;
+      });
+    }
+    function reenviarUm(x){
+      if(x.excluir) return gasDeleteCall(x.id);
+      var c = iaAchar(x.id), ficha = pendLer().salvar[x.id];
+      if(!c || gasEnviosPorId[x.id]) return Promise.resolve(true);
+      if(!pendDeveAudio(c)) return ficha ? gasReenviar(c, null, true) : Promise.resolve(true);
+      return idbGet(c.id).then(function(blob){
+        if(!blob){ reenvio.audios[c.id] = REENVIO_AUDIOS; return pendLer().salvar[c.id] ? gasReenviar(c, null, true) : true; }
+        /* com o áudio falhou 2 vezes (grande demais, internet fraca): garante os dados primeiro */
+        if(ficha && x.falhas >= 2) return gasReenviar(c, null, true);
+        if(!ficha) reenvio.audios[c.id] = (reenvio.audios[c.id] || 0) + 1;
+        return gasReenviar(c, blob, false);
+      });
+    }
+    function gasReenviar(c, blob, semAudio){
+      return gasNaFila(c.id, function(){
+        if(!pendLer().salvar[c.id]){
+          /* outra aba já mandou: o link do áudio está na cópia que ela guardou */
+          try { JSON.parse(localStorage.getItem(LS_CALLS) || "[]").forEach(function(g){ if(g && g.id === c.id && g.audioUrl) c.audioUrl = g.audioUrl; }); } catch(e){}
+          if(semAudio || c.audioUrl) return Promise.resolve(true);
+        }
+        return gasSaveCallAgora(c, blob, semAudio);
+      });
+    }
+
+    /* -------- chave de acesso (Apps Script versão 4) --------
+       O endereço do Apps Script fica no código do site, que é público. Por
+       isso, a partir da versão 4 ele só mostra, salva e apaga ligações para
+       quem manda a CHAVE_ACESSO. Sem a chave (ou com a errada), o site avisa
+       no alto da tela, guarda tudo no aparelho e envia quando ela é salva. */
+    var gasAcesso = ""; /* "" = liberado ou ainda não se sabe; "sem", "chave" ou "config" = recusado */
+    var GAS_ACESSO_TXT = {
+      sem: "🔑 Falta a chave de acesso neste aparelho. Sem ela, o site não lê nem envia as ligações da planilha. O que você salvar fica guardado aqui e sobe quando a chave for salva (Configurações, passo 3).",
+      chave: "🔑 A chave de acesso deste aparelho não confere com a CHAVE_ACESSO do Apps Script. O que você salvar fica guardado aqui e sobe quando a chave certa for salva (Configurações, passo 3).",
+      config: "🔑 O Apps Script está sem a CHAVE_ACESSO (12 caracteres ou mais). Crie nas Propriedades do script (Configurações, passo 3). Até lá, o que você salvar fica guardado neste aparelho."
+    };
+    function gasMostrarAcesso(){
+      $("chaveBar").hidden = !gasAcesso;
+      if(gasAcesso) $("chaveBarTxt").textContent = GAS_ACESSO_TXT[gasAcesso];
+      refreshSyncBadge(); iaMostrarStatus();
+    }
+    function gasNegar(erro){
+      gasAcesso = (erro === "chave" && !iaChave()) ? "sem" : erro;
+      if(gasAcesso !== "sem") iaEstado.parada = gasAcesso;
+      gasMostrarAcesso();
+    }
+    function gasLiberar(){
+      if(!gasAcesso) return;
+      if(iaEstado.parada === gasAcesso) iaEstado.parada = "";
+      gasAcesso = ""; gasMostrarAcesso();
+    }
+    /* O Apps Script respondeu que não salvou ou não apagou. */
+    function gasRecusou(res, id){
+      if(res.erro === "chave" || res.erro === "config") gasNegar(res.erro);
+      /* a ligação foi excluída em outro aparelho: não volta para a planilha, e
+         a próxima leitura (agora) tira a cópia daqui */
+      else if(res.erro === "excluida"){ pendMudar(function(p){ delete p.salvar[id]; }); syncFromGoogle(true); }
+    }
+
     function gasSaveCall(call, blobOpt, semAudio){
-      if(!gasOn()) return Promise.resolve(false);
-      var cfg = getCfg();
-      var payload = { action: "salvarLigacao", id: call.id, data: call.dateISO, cliente: call.clientName, telefone: call.clientPhone,
+      if(!iaAchar(call.id)) return Promise.resolve(false); /* foi excluída enquanto isso */
+      pendMarcarSalvar(call.id);
+      if(!gasOn() || gasAcesso) return Promise.resolve(false);
+      return gasNaFila(call.id, function(){ return gasSaveCallAgora(call, blobOpt, semAudio); }).then(function(ok){
+        if(ok) hideLocalOnlyWarning(); else reenvioAgendar(true);
+        return ok;
+      });
+    }
+    function gasSaveCallAgora(call, blobOpt, semAudio){
+      if(!gasOn() || gasAcesso || iaAchar(call.id) !== call) return Promise.resolve(false);
+      var cfg = getCfg(), ficha = pendLer().salvar[call.id];
+      var payload = { action: "salvarLigacao", chave: iaChave(), jaNaPlanilha: !call.importada && !!(call.remote || call.audioUrl), id: call.id, data: call.dateISO, cliente: call.clientName, telefone: call.clientPhone,
         duracao: call.durationSec || 0, transcricao: call.transcript, resultado: call.outcome, nota: call.overall,
         notas: JSON.stringify(call.scores || {}), objecoes: JSON.stringify(call.objections || []), analise: JSON.stringify(call.analysis || {}),
         pagamento: call.paymentStatus, motivoFrustracao: call.frustrateReason || "", obsFrustracao: call.frustrateNotes || "",
         analiseFrustracao: call.frustrateAnalysis || "", audioLink: call.audioUrl || "", pastaId: cfg.driveFolderId };
       function send(){
-        return fetch(cfg.gasUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) })
-          .then(function(r){ return r.json().catch(function(){ return null; }); })
-          .then(function(res){ if(res && res.pastaId && res.pastaId !== cfg.driveFolderId){ cfg.driveFolderId = res.pastaId; GAS_DRIVE_FOLDER_ID = res.pastaId; try { var sv = JSON.parse(localStorage.getItem(LS_CFG) || "null") || {}; sv.gasUrl = cfg.gasUrl; sv.driveFolderId = res.pastaId; sv.sheetId = cfg.sheetId; localStorage.setItem(LS_CFG, JSON.stringify(sv)); } catch(e){} var di = $("cfgDriveId"); if(di && !di.value) di.value = res.pastaId; } if(res && res.audioLink && res.audioLink !== call.audioUrl){ call.audioUrl = res.audioLink; persist(); renderList(); } if(res && res.audioError){ showAudioUploadWarning(); } return true; })
-          .catch(function(){ return false; });
+        /* prazo folgado para o áudio (conta uma internet bem lenta): sem ele,
+           um envio que nunca responde seguraria os próximos desta ligação */
+        return iaPedir(payload, 120000 + Math.round((payload.audioBase64 || "").length / 20)).then(function(res){
+          /* só ok:true é "salvou": página de erro do Google e recusa do Apps Script não contam */
+          if(!res || res.ok !== true){ if(res) gasRecusou(res, call.id); return false; }
+          if(res.pastaId && res.pastaId !== cfg.driveFolderId){ cfg.driveFolderId = res.pastaId; GAS_DRIVE_FOLDER_ID = res.pastaId; try { var sv = JSON.parse(localStorage.getItem(LS_CFG) || "null") || {}; sv.gasUrl = cfg.gasUrl; sv.driveFolderId = res.pastaId; sv.sheetId = cfg.sheetId; localStorage.setItem(LS_CFG, JSON.stringify(sv)); } catch(e){} var di = $("cfgDriveId"); if(di && !di.value) di.value = res.pastaId; }
+          var temAudioNovo = !!res.audioLink && res.audioLink !== call.audioUrl;
+          pendMudar(function(p){ if(p.salvar[call.id] === ficha) delete p.salvar[call.id]; });
+          gasMexidaEm[call.id] = ++gasPasso;
+          if(temAudioNovo) call.audioUrl = res.audioLink;
+          if(temAudioNovo || !call.remote || call.importada){ call.remote = true; delete call.importada; persist(); }
+          if(temAudioNovo){ renderList(); if(!calls.some(function(c){ return c.hasAudio && !c.audioUrl; })) $("audioUploadWarn").hidden = true; }
+          if(res.audioError && !reenvio.rodando) showAudioUploadWarning();
+          return true;
+        });
       }
       /* Tenta enviar o áudio sempre que houver áudio, mesmo sem ID de
          pasta configurado: o servidor (Apps Script) cria a pasta
@@ -1346,19 +1708,164 @@ function testarIA() {
         });
       });
     }
-    function gasFetchAll(){ if(!gasOn()) return Promise.resolve(null); var cfg = getCfg();
-      var sep = cfg.gasUrl.indexOf("?") === -1 ? "?" : "&";
-      return fetch(cfg.gasUrl + sep + "action=listar")
-        .then(function(r){ return r.ok ? r.json() : null; })
-        .then(function(j){ if(!(j && j.ligacoes)) return null; GAS_SERVIDOR_VERSAO = Number(j.versao) || 1; return j.ligacoes; })
-        .catch(function(){ return null; }); }
-    function gasDeleteCall(id){ if(!gasOn()) return;
-      fetch(getCfg().gasUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "excluirLigacao", id: id }) }).catch(function(){}); }
-    function refreshSyncBadge(){ var b = $("syncBadge"); if(gasOn()){ b.textContent = "☁️ Google conectado — Planilha + Drive"; b.classList.add("on"); } else { b.textContent = "Modo local (neste aparelho)"; b.classList.remove("on"); } }
-    function syncFromGoogle(){ if(!gasOn()) return; gasFetchAll().then(function(rows){ if(!rows) { toast("Não consegui ler a planilha — confira a URL do Web App em Configurações."); return; }
-      var localById = {}; calls.forEach(function(x){ localById[x.id] = x; });
-      rows.forEach(function(r){ var rc = gasRowToCall(r); if(localById[rc.id]){ rc.hasAudio = localById[rc.id].hasAudio; } calls = calls.filter(function(x){ return x.id !== rc.id; }); calls.push(rc); });
-      calls.sort(function(a, b){ return new Date(b.dateISO) - new Date(a.dateISO); }); persist(); renderAll(); toast("Dados sincronizados da Planilha Google."); autoCheckSavedCalls(); }); }
+    /* Versão do Apps Script que respondeu por último: a partir da 4, a lista
+       vem por POST, com a chave; antes, pelo link. O aparelho lembra dela
+       para não fazer dois pedidos a cada abertura. */
+    var LS_SERVIDOR = "aa_servidor_versao";
+    function gasVersaoGuardada(){ try { return Number(localStorage.getItem(LS_SERVIDOR)) || 0; } catch(e){ return 0; } }
+    function gasLeuVersao(j){
+      GAS_SERVIDOR_VERSAO = Number(j.versao) || 1;
+      try { localStorage.setItem(LS_SERVIDOR, String(GAS_SERVIDOR_VERSAO)); } catch(e){}
+      if(j.planilhaId) GAS_SHEET_ID = j.planilhaId;
+    }
+    /* Linhas da planilha, ou null se não deu para ler (gasAcesso diz se foi a chave). */
+    function gasFetchAll(){
+      if(!gasOn()) return Promise.resolve(null);
+      function pelaChave(){
+        return iaPedir({ action: "listar", chave: iaChave() }, 120000).then(function(j){
+          if(j && j.ligacoes){ gasLeuVersao(j); gasLiberar(); return j.ligacoes; }
+          if(j && (j.erro === "chave" || j.erro === "config")) gasNegar(j.erro);
+          if(j && j.erro === "acao"){ try { localStorage.removeItem(LS_SERVIDOR); } catch(e){} } /* voltou o Apps Script antigo */
+          return null;
+        });
+      }
+      function peloLink(){
+        var url = getCfg().gasUrl;
+        return pedirJson(url + (url.indexOf("?") === -1 ? "?" : "&") + "action=listar", {}, 120000).then(function(j){
+          if(j && j.ligacoes){ gasLeuVersao(j); gasLiberar(); return j.ligacoes; }
+          if(!(j && j.erro === "chave" && Number(j.versao) >= 4)) return null;
+          if(!iaChave()){ gasNegar("chave"); return null; }
+          return pelaChave();
+        });
+      }
+      return (gasVersaoGuardada() >= 4 && iaChave()) ? pelaChave() : peloLink();
+    }
+    /* Manda excluir na planilha. Só devolve true quando o Apps Script
+       confirma; até lá a exclusão fica anotada e é refeita. */
+    function gasDeleteCall(id){
+      if(!gasOn() || gasAcesso) return Promise.resolve(false);
+      return gasNaFila(id, function(){
+        if(!pendLer().excluir[id]) return Promise.resolve(true);
+        return iaPedir({ action: "excluirLigacao", chave: iaChave(), id: id }, 120000).then(function(res){
+          if(!res || res.ok !== true){ if(res) gasRecusou(res, id); return false; }
+          pendMudar(function(p){ delete p.excluir[id]; });
+          gasExcluidasEm[id] = ++gasPasso;
+          return true;
+        });
+      }).then(function(ok){ if(!ok) reenvioAgendar(true); return ok; });
+    }
+    /* Tira a ligação deste aparelho e manda excluir na planilha. */
+    function excluirLigacaoDaqui(id){
+      pendMudar(function(p){ delete p.salvar[id]; p.excluir[id] = 1; });
+      calls = calls.filter(function(x){ return x.id !== id; });
+      persist(); idbDel(id);
+      return gasDeleteCall(id);
+    }
+    function refreshSyncBadge(){ var b = $("syncBadge");
+      if(gasOn() && gasAcesso){ b.textContent = "🔑 Sem acesso à planilha — confira a chave"; b.classList.remove("on"); }
+      else if(gasOn()){ b.textContent = "☁️ Google conectado — Planilha + Drive"; b.classList.add("on"); }
+      else { b.textContent = "Modo local (neste aparelho)"; b.classList.remove("on"); } }
+
+    /* -------- leitura da planilha --------
+       Roda ao abrir o site e, desde a Versão 10, de novo sozinha: se a
+       leitura falhou (antes, a IA e a transcrição na nuvem ficavam desligadas
+       até recarregar a página), quando a internet volta e quando a aba volta a
+       ser usada depois de 10 minutos. */
+    var LEITURA_ESPERAS = [30, 60, 120, 300]; /* segundos */
+    var LEITURA_VALE_MS = 10 * 60000;
+    var gasLeitura = { andando: null, depois: null, falhas: 0, timer: null, em: 0, tentouEm: 0 };
+    function syncFromGoogle(silencioso){
+      if(!gasOn()) return Promise.resolve(false);
+      /* uma leitura por vez; quem pede no meio de outra ganha uma nova depois dela */
+      if(gasLeitura.andando){
+        function outra(){ gasLeitura.depois = null; return syncFromGoogle(silencioso); }
+        if(!gasLeitura.depois) gasLeitura.depois = gasLeitura.andando.then(outra, outra);
+        return gasLeitura.depois;
+      }
+      if(gasLeitura.timer){ clearTimeout(gasLeitura.timer); gasLeitura.timer = null; }
+      var inicio = ++gasPasso;
+      gasLeitura.tentouEm = Date.now();
+      gasLeitura.andando = gasFetchAll().then(function(rows){
+        gasLeitura.andando = null;
+        if(!rows){
+          if(gasAcesso) return false; /* o aviso da chave já está na tela */
+          if(!silencioso) toast("Não consegui ler a planilha agora. O site tenta de novo sozinho; se continuar, confira a URL do Web App em Configurações.");
+          gasLeitura.timer = setTimeout(function(){ gasLeitura.timer = null; syncFromGoogle(true); }, LEITURA_ESPERAS[Math.min(gasLeitura.falhas++, LEITURA_ESPERAS.length - 1)] * 1000);
+          return false;
+        }
+        gasLeitura.falhas = 0; gasLeitura.em = Date.now();
+        var r = gasAplicarLeitura(rows, inicio);
+        if(r.mudou) persist(); else iaAvisar();
+        if(r.mudou || !silencioso) renderAll(); else iaMostrarStatus();
+        if(r.sairam) toast(r.sairam === 1 ? "1 ligação excluída em outro aparelho saiu daqui também." : r.sairam + " ligações excluídas em outro aparelho saíram daqui também.");
+        else if(!silencioso) toast("Dados sincronizados da Planilha Google.");
+        autoCheckSavedCalls();
+        reenviarPendentes();
+        return true;
+      });
+      return gasLeitura.andando;
+    }
+    /* Junta as linhas da planilha com as ligações deste aparelho.
+       - A planilha vale, menos para a ligação com envio pendente ou mexida
+         aqui depois que a leitura começou: aí vale a cópia daqui.
+       - Linhas repetidas com o mesmo id: fica a que tem a análise da IA.
+       - Ligação que já esteve na planilha e não está mais foi excluída em
+         outro aparelho: sai daqui também. Se quase todas sumiram de uma vez
+         (planilha trocada, vazia ou apagada por engano), nada sai.
+       - Ligação que nunca esteve na planilha (ou veio de um backup): sobe. */
+    function gasAplicarLeitura(rows, inicio){
+      var pend = pendLer(), daPlanilha = {}, daqui = {}, sumiram = [], mudou = false, conhecidas = 0, achadas = 0;
+      function doIA(c){ return (c.analysis && c.analysis.fonte === "ia") ? 1 : 0; }
+      rows.forEach(function(r){
+        var id = String(r.id), nova = gasRowToCall(r), ja = daPlanilha[id];
+        if(pend.excluir[id] || gasExcluidasEm[id] > inicio) return; /* excluída aqui */
+        if(ja && doIA(ja) > doIA(nova)){ if(!ja.audioUrl) ja.audioUrl = nova.audioUrl; return; }
+        if(ja && !nova.audioUrl) nova.audioUrl = ja.audioUrl;
+        if(isNaN(new Date(r.data || ""))) nova.semData = true;
+        daPlanilha[id] = nova;
+      });
+      calls.forEach(function(c){
+        var nova = daPlanilha[c.id], daquiVale = !!pend.salvar[c.id] || gasMexidaEm[c.id] > inicio;
+        daqui[c.id] = c;
+        if(c.remote || c.audioUrl) conhecidas++;
+        if(!nova){
+          if(daquiVale) return;
+          if(!c.importada && (c.remote || c.audioUrl)) sumiram.push(c); else pendMarcarSalvar(c.id);
+          return;
+        }
+        achadas++;
+        if(daquiVale){
+          if(!c.audioUrl && nova.audioUrl){ c.audioUrl = nova.audioUrl; mudou = true; }
+          if(!c.remote || c.importada){ c.remote = true; delete c.importada; mudou = true; }
+          return;
+        }
+        nova.hasAudio = c.hasAudio;
+        if(nova.semData){ nova.dateISO = c.dateISO; delete nova.semData; }
+        if(c.importada || Object.keys(nova).some(function(k){ return JSON.stringify(nova[k]) !== JSON.stringify(c[k]); })){ Object.assign(c, nova); delete c.importada; mudou = true; }
+      });
+      Object.keys(daPlanilha).forEach(function(id){ if(!daqui[id]){ delete daPlanilha[id].semData; calls.push(daPlanilha[id]); mudou = true; } });
+      if(!achadas || sumiram.length > Math.max(5, conhecidas * 0.3)) sumiram = [];
+      /* a que está aberta na tela sai na próxima leitura */
+      sumiram = sumiram.filter(function(c){ return c.id !== editingCallId && !($("callDialog").open && c.id === currentCallId); });
+      if(sumiram.length){
+        sumiram.forEach(function(c){ idbDel(c.id); });
+        calls = calls.filter(function(c){ return sumiram.indexOf(c) === -1; });
+        mudou = true;
+      }
+      calls.sort(function(a, b){ return new Date(b.dateISO) - new Date(a.dateISO); });
+      return { mudou: mudou, sairam: sumiram.length };
+    }
+    /* A internet voltou ou a aba voltou a ser usada. */
+    function gasVoltar(){
+      if(!gasOn()) return;
+      /* a leitura em andamento pode ter saído sem internet: se falhar, lê de novo já */
+      if(gasLeitura.andando){ gasLeitura.andando.then(function(ok){ if(!ok && !gasAcesso) syncFromGoogle(true); }); return; }
+      if(gasAcesso){ if(Date.now() - gasLeitura.tentouEm > 5 * 60000) syncFromGoogle(true); return; }
+      if(!GAS_SERVIDOR_VERSAO || Date.now() - gasLeitura.em > LEITURA_VALE_MS) syncFromGoogle(true);
+      else if(Date.now() - reenvio.em > 60000) reenviarPendentes();
+    }
+    window.addEventListener("online", gasVoltar);
+    document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "visible") gasVoltar(); });
 
     /* Confere sozinha, uma vez, as ligações salvas antes da detecção atual:
        preenche o nome quando está vazio e desfaz o "Fechou" que a versão
@@ -1369,14 +1876,16 @@ function testarIA() {
     function autoCheckSavedCalls(){
       var checked = [];
       calls.forEach(function(c){
-        if(!needsAutoCheck(c)) return;
+        var alertasRuins = iaAlertasFora(c), falso = falsoFechou(c);
+        if(!needsAutoCheck(c) && !alertasRuins && !falso) return;
+        if(alertasRuins) iaTirarAlertasFora(c);
+        if(!needsAutoCheck(c) && !falso){ checked.push(c); return; }
         var det = detectNameAndOutcome(c.transcript);
         if(det.name && isUnnamedCall(c)) c.clientName = det.name;
-        if(mayUndoOldDefault(c) && applyDetectedOutcomeToCall(c, det.outcome)){
-          var res = analyzeCall(c.transcript, c.outcome);
-          c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
+        if((falso || (!(c.analysis && c.analysis.resultadoManual) && mayUndoOldDefault(c))) && applyDetectedOutcomeToCall(c, det.outcome)){
+          trocarAnalise(c, analyzeCall(c.transcript, c.outcome));
         } else {
-          c.analysis = c.analysis || {}; c.analysis.versaoResultado = VERSAO_RESULTADO;
+          c.analysis = c.analysis || {}; c.analysis.versaoResultado = 2; /* resultado mantido como estava */
         }
         checked.push(c);
       });
@@ -1428,7 +1937,7 @@ function testarIA() {
       PRICE_WORDS.forEach(function(w){ var i = nt.indexOf(norm(w)); if(i !== -1 && (firstPrice === -1 || i < firstPrice)) firstPrice = i; });
       PARAMS[1].words.forEach(function(w){ var i = nt.indexOf(norm(w)); if(i !== -1 && (firstProbe === -1 || i < firstProbe)) firstProbe = i; });
       if(firstPrice !== -1 && (firstProbe === -1 || firstPrice < firstProbe))
-        alerts.push({ type: "Falou o preço antes da sondagem", quote: "", fix: "O preço apareceu antes de perguntar o que incomoda. Nas ligações em que o Gabriel abriu pelo preço, o cliente desligou ou recusou. Ordem do roteiro: sondagem, qualificação do pagamento, valor e só então o preço." });
+        alerts.push({ type: ALERTA_PRECO, quote: "", fix: "O preço apareceu antes de perguntar o que incomoda. Nas ligações em que o Gabriel abriu pelo preço, o cliente desligou ou recusou. Ordem do roteiro: sondagem, qualificação do pagamento, valor e só então o preço." });
       var overall = Math.round(Math.max(0, avg - Math.min(4, alerts.length)) * 10) / 10;
 
       var worked = [], improve = [];
@@ -1557,7 +2066,98 @@ function testarIA() {
        que já é de outra ligação. Rascunho descartado: o texto é ignorado. */
     var draftSeq = 0, draftTranscribingSeq = -1, draftSavedCalls = {};
 
-    function recElapsedNow(){ return recElapsedMs + (recState === "recording" ? (Date.now() - recSegStart) : 0); }
+    /* -------- gravação guardada no aparelho enquanto acontece (Versão 10) --------
+       Antes, o áudio só existia na memória da aba até a ligação ser salva: se
+       a aba fechasse, recarregasse ou o Chrome a derrubasse, a ligação
+       inteira sumia. Agora cada pedaço (1 segundo) vai na hora para o
+       IndexedDB, com a chave "rec:<gravação>:<número>", e a lista das
+       gravações ainda não salvas fica no localStorage. Salvar ou limpar o
+       formulário apaga os pedaços. Ao abrir o site, a gravação que ficou para
+       trás aparece num aviso, com Recuperar e Descartar. A gravação viva em
+       outra aba não aparece: cada aba segura uma trava do navegador (Web
+       Locks) com o nome da gravação, e o navegador solta a trava sozinho
+       quando a aba fecha. */
+    var LS_GRAVACOES = "aa_gravacoes";
+    var recGuarda = null; /* a gravação do rascunho atual: { sid, n, soltar } */
+    var recPerdida = null; /* a gravação oferecida no aviso */
+    var recFinalizada = true; /* finishRecording já rodou para esta gravação */
+    var recQueda = false; /* a gravação acabou porque o microfone parou */
+    function recLista(){ try { var l = JSON.parse(localStorage.getItem(LS_GRAVACOES) || "{}"); return (l && typeof l === "object" && !Array.isArray(l)) ? l : {}; } catch(e){ return {}; } }
+    function recAnotar(sid, dados){
+      var l = recLista();
+      if(dados) l[sid] = Object.assign(l[sid] || {}, dados); else delete l[sid];
+      try { localStorage.setItem(LS_GRAVACOES, JSON.stringify(l)); } catch(e){}
+    }
+    function recTravaNome(sid){ return "aa-gravacao-" + sid; }
+    /* Segura a trava desta gravação; devolve a função que solta. */
+    function recSegurar(sid){
+      var soltar = function(){};
+      try {
+        if(navigator.locks && navigator.locks.request)
+          navigator.locks.request(recTravaNome(sid), function(){ return new Promise(function(res){ soltar = res; }); }).catch(function(){});
+      } catch(e){}
+      return function(){ soltar(); };
+    }
+    function recAbrirGuarda(mime){
+      var g = { sid: uid(), n: 0 };
+      g.soltar = recSegurar(g.sid);
+      recAnotar(g.sid, { inicio: new Date().toISOString(), mime: mime || "audio/webm", dur: 0 });
+      return g;
+    }
+    function recGuardarPedaco(g, pedaco){
+      var chave = "rec:" + g.sid + ":" + ("000000" + (g.n++)).slice(-6);
+      recAnotar(g.sid, { dur: recState === "idle" ? pendingDuration : Math.round(recElapsedNow() / 1000) });
+      /* os bytes direto (e não o Blob): são pequenos e ficam dentro do banco */
+      (pedaco.arrayBuffer ? pedaco.arrayBuffer() : Promise.resolve(pedaco)).then(function(bytes){ return idbPut(chave, bytes); }).catch(function(){});
+    }
+    /* A gravação foi salva ou descartada: apaga os pedaços e solta a trava. */
+    function recApagar(g){
+      if(!g) return Promise.resolve();
+      recAnotar(g.sid, null);
+      return idbDelFaixa("rec:" + g.sid + ":").then(function(){ if(g.soltar) g.soltar(); });
+    }
+    /* Gravações que ficaram para trás: as que nenhuma aba aberta segura. */
+    function recProcurarPerdidas(){
+      var l = recLista(), sids = Object.keys(l).filter(function(s){ return !(recGuarda && recGuarda.sid === s); });
+      if(!sids.length) return Promise.resolve([]);
+      var presas = (navigator.locks && navigator.locks.query)
+        ? navigator.locks.query().then(function(q){ var p = {}; ((q && q.held) || []).forEach(function(t){ p[t.name] = 1; }); return p; }).catch(function(){ return {}; })
+        : Promise.resolve({});
+      return presas.then(function(p){
+        return sids.filter(function(s){ return !p[recTravaNome(s)]; })
+          .map(function(s){ return Object.assign({ sid: s }, l[s]); })
+          .sort(function(a, b){ return String(b.inicio || "").localeCompare(String(a.inicio || "")); });
+      });
+    }
+    function recMostrarPerdida(){
+      return recProcurarPerdidas().then(function(lista){
+        recPerdida = lista[0] || null;
+        $("recuperarBar").hidden = !recPerdida;
+        if(!recPerdida) return;
+        var min = Math.round((recPerdida.dur || 0) / 60);
+        $("recuperarTxt").textContent = "🎙️ Há uma gravação que não foi salva: " + fmtDate(recPerdida.inicio) + ", " + (min >= 1 ? "cerca de " + min + (min === 1 ? " minuto" : " minutos") : "menos de 1 minuto") + ". Ela está guardada neste aparelho."
+          + (lista.length > 1 ? " (e mais " + (lista.length - 1) + ")" : "");
+      });
+    }
+    function recRecuperar(){
+      var g = recPerdida; if(!g) return;
+      if(recState !== "idle" || recStarting || rascunhoAberto()){ toast("Salve ou limpe a ligação que está no formulário antes de recuperar a outra."); return; }
+      return idbListar("rec:" + g.sid + ":").then(function(pedacos){
+        if(!pedacos.length){ return recApagar(g).then(function(){ toast("Não achei o áudio dessa gravação neste aparelho."); return recMostrarPerdida(); }); }
+        limparRascunho();
+        recGuarda = { sid: g.sid, n: pedacos.length, soltar: recSegurar(g.sid) };
+        pendingBlob = new Blob(pedacos, { type: g.mime || "audio/webm" });
+        pendingDuration = Number(g.dur) || 0;
+        gotoView("gravar");
+        showDraft("");
+        $("fDate").value = fmtDate(g.inicio); $("fDate").dataset.iso = g.inicio;
+        toast("Gravação recuperada. Confira a transcrição e salve.");
+        transcribeAudio(pendingBlob);
+        return recMostrarPerdida();
+      });
+    }
+
+        function recElapsedNow(){ return recElapsedMs + (recState === "recording" ? (Date.now() - recSegStart) : 0); }
     function setRecUI(){
       var rec = recState === "recording", pau = recState === "paused";
       $("btnRecord").classList.toggle("recording", rec);
@@ -1614,6 +2214,23 @@ function testarIA() {
             if(recState !== "idle"){ toast("O compartilhamento do som do computador parou: a voz do cliente deixou de ser gravada. Pare e grave de novo."); $("recStatus").textContent = "⚠️ Som do computador parou — a voz do cliente não está sendo gravada"; }
           });
         }
+        /* Microfone desconectado no meio da ligação (Versão 10). Só com o
+           microfone, a gravação acaba aqui: o que foi gravado fica guardado e
+           a tela avisa. Com o som do computador junto, a voz do cliente
+           continua sendo gravada, e o aviso é que falta a do Gabriel. */
+        var trilhaMic = mic.getAudioTracks && mic.getAudioTracks()[0];
+        if(trilhaMic) trilhaMic.addEventListener("ended", function(){
+          if(recState === "idle" || recStream !== mic) return;
+          if(recComSistema){
+            toast("O microfone parou: a voz do Gabriel deixou de ser gravada. Pare, confira o microfone e grave de novo.");
+            $("recStatus").textContent = "⚠️ O microfone parou — a voz do Gabriel não está sendo gravada";
+            return;
+          }
+          recQueda = true;
+          /* o gravador costuma parar sozinho em seguida; se não parar, o site para */
+          setTimeout(function(){ if(recState !== "idle" && recStream === mic) stopRecording(); }, 1000);
+        });
+        recFinalizada = false; recQueda = false;
         audioChunks = []; finalTranscript = ""; pendingBlob = null; draftAutoText = ""; whisperText = ""; draftSeq++;
         $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true;
         var mime = "";
@@ -1626,8 +2243,13 @@ function testarIA() {
           var recOpts = { audioBitsPerSecond: 32000 }; if(mime) recOpts.mimeType = mime;
           try { mediaRecorder = new MediaRecorder(stream, recOpts); }
           catch(e){ mediaRecorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); }
-          mediaRecorder.ondataavailable = function(e){ if(e.data && e.data.size) audioChunks.push(e.data); };
-          mediaRecorder.onstop = finishRecording;
+          var guarda = recGuarda = recAbrirGuarda(mediaRecorder.mimeType || mime);
+          mediaRecorder.ondataavailable = function(e){ if(e.data && e.data.size){ audioChunks.push(e.data); recGuardarPedaco(guarda, e.data); } };
+          mediaRecorder.onstop = function(){
+            /* parou sem ninguém apertar Parar: o microfone caiu ou o navegador encerrou a gravação */
+            if(recState !== "idle"){ recQueda = true; recEncerrar(); recLiberarFontes(); setRecUI(); }
+            finishRecording();
+          };
           mediaRecorder.start(1000);
         }
         recState = "recording"; recElapsedMs = 0; recSegStart = Date.now();
@@ -1664,22 +2286,32 @@ function testarIA() {
       startRecognition();
       setRecUI();
     }
-    function stopRecording(){
-      if(recState === "idle") return;
+    function recEncerrar(){
       pendingDuration = Math.round(recElapsedNow() / 1000);
       recState = "idle"; recElapsedMs = 0; clearInterval(recTimerInt);
       if(recognition){ try { recognition.stop(); } catch(e){} recognition = null; }
+    }
+    function stopRecording(){
+      if(recState === "idle") return;
+      recEncerrar();
       if(mediaRecorder && mediaRecorder.state !== "inactive"){ mediaRecorder.stop(); }
-      else finishRecording();
+      else if(!mediaRecorder) finishRecording(); /* se o gravador já parou sozinho, o onstop dele termina */
       recLiberarFontes();
       setRecUI();
     }
     function finishRecording(){
+      if(recFinalizada) return;
+      recFinalizada = true;
       if(audioChunks.length){ pendingBlob = new Blob(audioChunks, { type: (mediaRecorder && mediaRecorder.mimeType) || "audio/webm" }); }
       var live = finalTranscript.trim();
       showDraft(live);
       if(pendingBlob){ transcribeAudio(pendingBlob); }
       else if(!live){ tsShow("error", "Não houve transcrição ao vivo neste aparelho e nenhum áudio foi capturado. Digite ou cole a transcrição no campo abaixo — dá para salvar e analisar do mesmo jeito."); }
+      if(recQueda){
+        recQueda = false;
+        $("recStatus").textContent = "⚠️ O microfone parou e a gravação foi encerrada — o que foi gravado até aqui está guardado";
+        toast("O microfone parou e a gravação foi encerrada. O áudio até aqui está guardado: salve a ligação e confira o microfone antes de gravar de novo.");
+      }
     }
 
     /* -------- status/progresso da transcrição (acima do campo) -------- */
@@ -2011,7 +2643,7 @@ function testarIA() {
       /* depois de um erro, a próxima recomeça do zero: worker novo, memória limpa */
       if(err && !err.decodeFailed) stopWhisperWorker("a transcrição anterior falhou");
       try { var qs = $("qualityStatus"); if(qs) qs.textContent = whisperDiagText(); } catch(e){}
-      if(err) job.reject(err); else job.resolve(text);
+      if(err) job.reject(err); else job.resolve(limparTranscricao(text));
       whisperNext();
     }
     /* Mensagem clara quando o worker não serve: falta de memória (o mais
@@ -2142,8 +2774,7 @@ function testarIA() {
       var det = detectNameAndOutcome(text);
       if(det.name && isUnnamedCall(c)) c.clientName = det.name;
       if(det.outcome && !saved.manual && c.outcome === saved.outcome) applyDetectedOutcomeToCall(c, det.outcome);
-      var res = analyzeCall(text, c.outcome);
-      c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
+      trocarAnalise(c, analyzeCall(text, c.outcome));
       persist(); renderAll();
       /* espera o primeiro envio (que leva o áudio) terminar, para o áudio não subir duas vezes ao Drive */
       if(gasOn()) Promise.resolve(saved.saving).then(function(){ return gasSaveCall(c); }).then(function(ok){ if(!ok) showLocalOnlyWarning(); }).catch(function(){});
@@ -2186,7 +2817,43 @@ function testarIA() {
       $("draftForm").scrollIntoView({ behavior: "smooth", block: "start" });
       toast("Ligação pronta — confira os dados abaixo e salve para gerar a análise.");
     }
-    $("btnRecord").addEventListener("click", function(){ recState === "idle" ? startRecording() : stopRecording(); });
+    /* Rascunho aberto = ligação gravada, transcrita ou colada no formulário e
+       ainda não salva. Só o nome ou o telefone, digitados antes de gravar, não
+       contam: são da ligação que vai começar. */
+    function rascunhoAberto(){ return !!pendingBlob || !!$("fTranscript").value.trim() || draftTranscribingSeq === draftSeq; }
+    /* Gravar com um rascunho aberto misturava dois clientes: a gravação nova
+       apagava o áudio da anterior e ficava com o nome, o telefone e o texto
+       dela. Agora o site pergunta antes. */
+    function pedirGravacao(){
+      if(recStarting) return;
+      if(!rascunhoAberto()){ startRecording(); return; }
+      var nome = $("fClient").value.trim();
+      $("rascTexto").textContent = (nome ? "A ligação de " + nome : "Uma ligação") + " está no formulário “Dados da ligação”" + (draftTranscribingSeq === draftSeq ? " e ainda está sendo transcrita (se salvar agora, o texto entra nela sozinho quando ficar pronto)" : "") + ". O que fazer com ela antes de gravar a próxima?";
+      var dlg = $("rascunhoDialog"); if(!dlg.open) dlg.showModal();
+    }
+    $("btnRascVoltar").addEventListener("click", function(){ $("rascunhoDialog").close(); });
+    /* A gravação começa no próprio clique: o navegador só mostra o pedido de
+       compartilhar o som do computador logo depois de um toque da pessoa. */
+    $("btnRascSalvar").addEventListener("click", function(){
+      $("rascunhoDialog").close();
+      var r = salvarRascunho(); renderAll();
+      if(r.localOnly) showLocalOnlyWarning(); else r.gasPromise.then(function(ok){ if(!ok) showLocalOnlyWarning(); });
+      toast("Ligação salva: " + r.call.clientName + ".");
+      startRecording();
+    });
+    $("btnRascDescartar").addEventListener("click", function(){ $("rascunhoDialog").close(); limparRascunho(); startRecording(); });
+    $("btnRecuperar").addEventListener("click", function(){ recRecuperar(); });
+    $("btnIrChave").addEventListener("click", function(){ gotoView("config"); $("cfgIaChave").scrollIntoView({ block: "center" }); $("cfgIaChave").focus(); });
+    $("btnDescartarPerdida").addEventListener("click", function(){
+      var g = recPerdida; if(!g) return;
+      if(!confirm("Apagar de vez a gravação de " + fmtDate(g.inicio) + "?")) return;
+      recApagar(g).then(function(){ toast("Gravação apagada."); return recMostrarPerdida(); });
+    });
+    /* Aviso do navegador ao fechar ou recarregar com algo que ainda não foi salvo. */
+    var saindoDeProposito = false;
+    function temNaoSalvo(){ return recState !== "idle" || recStarting || !!pendingBlob || !!$("fTranscript").value.trim() || batchPendingItems().length > 0; }
+    window.addEventListener("beforeunload", function(ev){ if(saindoDeProposito || !temNaoSalvo()) return; ev.preventDefault(); ev.returnValue = ""; });
+    $("btnRecord").addEventListener("click", function(){ recState === "idle" ? pedirGravacao() : stopRecording(); });
     recFonteInit();
     $("btnPause").addEventListener("click", pauseRecording);
     $("btnResume").addEventListener("click", resumeRecording);
@@ -2236,6 +2903,7 @@ function testarIA() {
       var dateEl = card.querySelector(".b-date");
       var dateISO = dateEl ? fromLocalInputValue(dateEl.value) : (item.dateISO || new Date().toISOString());
       var res = analyzeCall(transcript, outcome);
+      if(card.dataset.outcomeManual === "1") res.analysis.resultadoManual = true;
       var blobForSave = item.isAudio ? item.file : null;
       var call = { id: uid(), dateISO: dateISO, clientName: clientName, clientPhone: phone, durationSec: 0, transcript: transcript, outcome: outcome, scores: res.scores, overall: res.overall, objections: res.objections, analysis: res.analysis, paymentStatus: outcome === "fechou" ? "pendente" : "na", frustrateReason: "", frustrateNotes: "", frustrateAnalysis: "", hasAudio: !!blobForSave, audioUrl: "" };
       calls.unshift(call); persist();
@@ -2442,11 +3110,19 @@ function testarIA() {
       this.value = "";
     });
     $("btnSaveAllBatch").addEventListener("click", saveAllBatch);
-    $("btnDiscardDraft").addEventListener("click", function(){ draftSeq++; pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; $("fOutcome").value = "nao_fechou"; $("fOutcome").dataset.manual = ""; var hn1 = $("fClientDetectHint"); if(hn1) hn1.hidden = true; var ho1 = $("fOutcomeDetectHint"); if(ho1) ho1.hidden = true; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado."; toast("Formulário limpo."); });
+    /* Solta a gravação guardada deste rascunho. Durante uma gravação ela é da
+       ligação que ainda está acontecendo: fica. */
+    function soltarGuarda(){ if(recState !== "idle") return null; var g = recGuarda; recGuarda = null; return g; }
+    function esvaziarFormulario(){
+      draftSeq++; pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true; $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; $("fOutcome").value = "nao_fechou"; $("fOutcome").dataset.manual = ""; var hn1 = $("fClientDetectHint"); if(hn1) hn1.hidden = true; var ho1 = $("fOutcomeDetectHint"); if(ho1) ho1.hidden = true; stampDraftDate(); $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece (quando o navegador oferece). Ao parar, a transcrição oficial é feita a partir do áudio gravado.";
+    }
+    function limparRascunho(){ recApagar(soltarGuarda()); esvaziarFormulario(); }
+    $("btnDiscardDraft").addEventListener("click", function(){ limparRascunho(); toast("Formulário limpo."); });
 
     $("fOutcome").addEventListener("change", function(){ this.dataset.manual = "1"; });
-    $("draftForm").addEventListener("submit", function(ev){
-      ev.preventDefault();
+    /* Salva a ligação do formulário e deixa o formulário vazio. Quem chama
+       decide o que mostrar depois. */
+    function salvarRascunho(){
       /* A transcrição NUNCA bloqueia o salvar: se estiver vazia (automática
          falhou/demorou e nada foi digitado), salva mesmo assim e a análise
          roda com o que houver — o texto do campo é a fonte oficial. */
@@ -2461,33 +3137,39 @@ function testarIA() {
       }
       var outcome = $("fOutcome").value, outcomeManual = $("fOutcome").dataset.manual === "1";
       var res = analyzeCall(transcript, outcome);
+      if(outcomeManual) res.analysis.resultadoManual = true;
       var call = { id: uid(), dateISO: $("fDate").dataset.iso || new Date().toISOString(),
         clientName: $("fClient").value.trim() || "Cliente sem nome", clientPhone: $("fPhone").value.trim(),
         durationSec: pendingDuration, transcript: transcript, outcome: outcome,
         scores: res.scores, overall: res.overall, objections: res.objections, analysis: res.analysis,
         paymentStatus: outcome === "fechou" ? "pendente" : "na", frustrateReason: "", frustrateNotes: "", frustrateAnalysis: "", hasAudio: !!pendingBlob, audioUrl: "" };
       calls.unshift(call); persist();
-      if(pendingBlob){ idbPut(call.id, pendingBlob); }
+      /* Os pedaços guardados durante a gravação só saem do aparelho depois que
+         o áudio da ligação está guardado (aqui ou no Drive). */
+      var guarda = soltarGuarda();
+      if(pendingBlob){ idbPut(call.id, pendingBlob).then(function(ok){ if(ok) recApagar(guarda); }); }
+      else recApagar(guarda);
       /* Se o Google não estiver conectado — ou o envio para a planilha
          falhar — a ligação fica só neste aparelho: avisar de forma bem
          visível, em vez de deixar o usuário achar que foi para a nuvem. */
       var localOnlySave = !gasOn();
       var gasPromise = gasSaveCall(call, pendingBlob);
+      gasPromise.then(function(ok){ if(ok && call.audioUrl) recApagar(guarda); });
       /* A transcrição do áudio ainda está rodando: quando terminar, o texto
          vai para esta ligação (lateDraftTranscript), não para o formulário. */
       var stillTranscribing = draftTranscribingSeq === draftSeq;
       if(stillTranscribing) draftSavedCalls[draftSeq] = { id: call.id, text: transcript, outcome: outcome, manual: outcomeManual, saving: gasPromise };
-      draftSeq++;
-      pendingBlob = null; pendingDuration = 0; draftAutoText = ""; whisperText = ""; stampDraftDate();
-      $("transcribeStatus").hidden = true; $("btnUseWhisper").hidden = true;
-      $("fClient").value = ""; $("fPhone").value = ""; $("fTranscript").value = ""; $("fOutcome").value = "nao_fechou"; $("fOutcome").dataset.manual = "";
-      var hn2 = $("fClientDetectHint"); if(hn2) hn2.hidden = true; var ho2 = $("fOutcomeDetectHint"); if(ho2) ho2.hidden = true;
-      $("liveTranscript").textContent = "A transcrição ao vivo aparece aqui enquanto a ligação acontece.";
-      renderAll(); gotoView("ligacoes"); openCall(call.id);
-      if(localOnlySave){ showLocalOnlyWarning(); }
-      else if(gasPromise && typeof gasPromise.then === "function"){ gasPromise.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); }
-      toast((localOnlySave ? "Ligação salva só neste aparelho — não foi para a Planilha Google." : (transcript ? "Ligação salva e analisada." : "Ligação salva e analisada (sem transcrição — análise básica gerada)."))
-        + (stillTranscribing ? " A transcrição do áudio ainda está rodando — quando terminar, entra sozinha nesta ligação." : ""));
+      esvaziarFormulario();
+      return { call: call, localOnly: localOnlySave, gasPromise: gasPromise, transcrevendo: stillTranscribing };
+    }
+    $("draftForm").addEventListener("submit", function(ev){
+      ev.preventDefault();
+      var r = salvarRascunho();
+      renderAll(); gotoView("ligacoes"); openCall(r.call.id);
+      if(r.localOnly){ showLocalOnlyWarning(); }
+      else r.gasPromise.then(function(ok){ if(!ok) showLocalOnlyWarning(); });
+      toast((r.localOnly ? "Ligação salva só neste aparelho — não foi para a Planilha Google." : (r.call.transcript ? "Ligação salva e analisada." : "Ligação salva e analisada (sem transcrição — análise básica gerada)."))
+        + (r.transcrevendo ? " A transcrição do áudio ainda está rodando — quando terminar, entra sozinha nesta ligação." : ""));
     });
 
     /* ---------------- lista de ligações ---------------- */
@@ -2559,15 +3241,15 @@ function testarIA() {
         var g = monthLabel(monthKey(c.dateISO));
         if(g !== lastGroup){ html += '<div class="month-group">' + esc(g) + "</div>"; lastGroup = g; }
         html += '<div class="call-entry">'
-          + '<div class="call-item" data-open="' + c.id + '" role="button" tabindex="0">'
+          + '<div class="call-item" data-open="' + esc(c.id) + '" role="button" tabindex="0">'
           + (!temNota(c)
               ? '<div class="score-badge">—<small>SEM NOTA</small></div>'
               : '<div class="score-badge ' + scoreClass(c.overall) + '">' + c.overall.toFixed(1).replace(".", ",") + "<small>NOTA</small></div>")
           + '<div class="meta"><div class="name">' + esc(c.clientName) + ((c.hasAudio || c.audioUrl) ? ' <span title="Tem gravação">🎧</span>' : "") + '</div>'
           + '<div class="when">' + fmtDate(c.dateISO) + " · duração " + fmtDur(c.durationSec) + '</div>'
           + '<div class="pills">' + outcomePill(c) + "</div></div></div>"
-          + '<div class="analysis-actions"><button type="button" class="btn small" data-analysis-toggle="' + c.id + '">Ver análise</button><button type="button" class="btn small ghost" data-open-btn="' + c.id + '">Abrir detalhes</button><button type="button" class="btn small" data-edit-btn="' + c.id + '">✏️ Editar</button><button type="button" class="btn small danger" data-delete-btn="' + c.id + '">Excluir</button></div>'
-          + '<div class="inline-analysis" id="inline-' + c.id + '" hidden>' + buildInlineAnalysisHtml(c) + "</div>"
+          + '<div class="analysis-actions"><button type="button" class="btn small" data-analysis-toggle="' + esc(c.id) + '">Ver análise</button><button type="button" class="btn small ghost" data-open-btn="' + esc(c.id) + '">Abrir detalhes</button><button type="button" class="btn small" data-edit-btn="' + esc(c.id) + '">✏️ Editar</button><button type="button" class="btn small danger" data-delete-btn="' + esc(c.id) + '">Excluir</button></div>'
+          + '<div class="inline-analysis" id="inline-' + esc(c.id) + '" hidden>' + buildInlineAnalysisHtml(c) + "</div>"
           + "</div>";
       });
       box.innerHTML = html;
@@ -2617,10 +3299,10 @@ function testarIA() {
       c.clientName = $("eClient").value.trim() || "Cliente sem nome";
       c.dateISO = fromLocalInputValue($("eDate").value);
       var newOutcome = $("eOutcome").value;
-      if(newOutcome !== c.outcome){ applyDetectedOutcomeToCall(c, newOutcome); }
+      var trocou = applyDetectedOutcomeToCall(c, newOutcome);
       c.transcript = $("eTranscript").value.trim();
-      var res = analyzeCall(c.transcript, c.outcome);
-      c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
+      trocarAnalise(c, analyzeCall(c.transcript, c.outcome));
+      if(trocou) c.analysis.resultadoManual = true;
       calls.sort(function(a, b){ return new Date(b.dateISO) - new Date(a.dateISO); });
       persist(); var gp = gasSaveCall(c); if(gp && typeof gp.then === "function"){ gp.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); }
       closeEditCall(); renderAll();
@@ -2629,7 +3311,7 @@ function testarIA() {
     function openDeleteCall(id){
       var c = calls.find(function(x){ return x.id === id; }); if(!c) return;
       pendingDeleteId = id;
-      $("deleteDlgText").textContent = "Digite a senha para excluir a ligação de " + c.clientName + " (" + fmtDate(c.dateISO) + "). Ela será apagada deste aparelho e da Planilha Google.";
+      $("deleteDlgText").textContent = "Digite a senha para excluir a ligação de " + c.clientName + " (" + fmtDate(c.dateISO) + "). Ela será apagada deste aparelho e da Planilha Google" + (GAS_SERVIDOR_VERSAO >= 4 ? ", e o áudio vai para a lixeira do Google Drive." : ".");
       $("dPassword").value = "";
       $("deleteError").hidden = true;
       var dlg = $("deleteDialog"); if(dlg && !dlg.open) dlg.showModal();
@@ -2644,11 +3326,17 @@ function testarIA() {
         return;
       }
       var id = pendingDeleteId;
-      var c = calls.find(function(x){ return x.id === id; });
-      calls = calls.filter(function(x){ return x.id !== id; });
-      persist(); idbDel(id); gasDeleteCall(id);
-      closeDeleteCall(); renderAll();
-      toast("Ligação excluída" + (c ? ": " + c.clientName : "") + ".");
+      var c = iaAchar(id), nome = c ? ": " + c.clientName : "";
+      var envio = excluirLigacaoDaqui(id);
+      closeDeleteCall();
+      var dlg = $("callDialog"); if(dlg.open && currentCallId === id) dlg.close();
+      renderAll();
+      if(!gasOn()){ toast("Ligação excluída" + nome + "."); return; }
+      toast("Excluindo da planilha…");
+      /* só confirma depois da resposta do Apps Script */
+      envio.then(function(ok){
+        toast(ok ? "Ligação excluída" + nome + "." : "A ligação saiu deste aparelho, mas ainda está na planilha. O site tenta apagar de novo sozinho: deixe a página aberta, com internet.");
+      });
     }
     function fillFilters(){
       var years = {}; calls.forEach(function(c){ years[new Date(c.dateISO).getFullYear()] = 1; });
@@ -2700,12 +3388,13 @@ function testarIA() {
       return Promise.resolve(null);
     }
     function saveTranscriptForCall(c, text){
+      var escolhido = resultadoEscolhido(c, c.transcript);
       c.transcript = text;
       var det = detectNameAndOutcome(text);
       if(det.name && isUnnamedCall(c)) c.clientName = det.name;
-      if(det.outcome) applyDetectedOutcomeToCall(c, det.outcome);
-      var res = analyzeCall(text, c.outcome);
-      c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
+      if(det.outcome && !escolhido) applyDetectedOutcomeToCall(c, det.outcome);
+      trocarAnalise(c, analyzeCall(text, c.outcome));
+      if(escolhido) c.analysis.resultadoManual = true;
       persist(); var gp = gasSaveCall(c); if(gp && typeof gp.then === "function"){ gp.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); } renderAll();
       var dlg = $("callDialog"); if(dlg.open) dlg.close();
       openCall(c.id);
@@ -2816,10 +3505,8 @@ function testarIA() {
       $("callDialog").showModal();
       $("btnCloseDlg").addEventListener("click", function(){ $("callDialog").close(); });
       $("btnDlPdf").addEventListener("click", function(){ downloadPdf(c); });
-      $("btnDelete").addEventListener("click", function(){
-        calls = calls.filter(function(x){ return x.id !== c.id; }); persist(); idbDel(c.id); gasDeleteCall(c.id);
-        $("callDialog").close(); renderAll(); toast("Ligação excluída.");
-      });
+      /* o mesmo diálogo com senha da lista */
+      $("btnDelete").addEventListener("click", function(){ openDeleteCall(c.id); });
       var btnTranscribeNow = $("btnTranscribeNow");
       if(btnTranscribeNow) btnTranscribeNow.addEventListener("click", function(){ transcribeForCall(c); });
       var btnDetectSaved = $("btnDetectSaved");
@@ -2827,10 +3514,10 @@ function testarIA() {
         var det = detectNameAndOutcome(c.transcript || "");
         var changed = false;
         if(det.name && isUnnamedCall(c)){ c.clientName = det.name; changed = true; }
-        if(det.outcome && applyDetectedOutcomeToCall(c, det.outcome)) changed = true;
+        /* pediu a detecção: o resultado volta a ser o automático */
+        if(det.outcome && applyDetectedOutcomeToCall(c, det.outcome)){ changed = true; if(c.analysis) delete c.analysis.resultadoManual; }
         if(!changed){ toast("Não foi possível detectar nome nem resultado com segurança nesta transcrição."); return; }
-        var res2 = analyzeCall(c.transcript, c.outcome);
-        c.scores = res2.scores; c.overall = res2.overall; c.objections = res2.objections; c.analysis = res2.analysis;
+        trocarAnalise(c, analyzeCall(c.transcript, c.outcome));
         persist(); var gp2 = gasSaveCall(c); if(gp2 && typeof gp2.then === "function"){ gp2.then(function(ok){ if(!ok) showLocalOnlyWarning(); }); }
         renderAll(); openCall(c.id);
         toast("Detecção aplicada: " + c.clientName + (det.outcome ? " · resultado atualizado." : "."));
@@ -2869,7 +3556,10 @@ function testarIA() {
       var doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
       var y = 16, L = 14, W = 182;
       function title(t){ doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.text(t, L, y); y += 7; }
-      function body(t){ doc.setFont("helvetica", "normal"); doc.setFontSize(10.5); var lines = doc.splitTextToSize(String(t || ""), W); doc.text(lines, L, y); y += lines.length * 5 + 3; if(y > 272){ doc.addPage(); y = 16; } }
+      function body(t){ doc.setFont("helvetica", "normal"); doc.setFontSize(10.5); 
+        /* linha por linha: a transcrição longa continua na folha seguinte */
+        doc.splitTextToSize(String(t || ""), W).forEach(function(linha){ if(y > 282){ doc.addPage(); y = 16; } doc.text(linha, L, y); y += 5; });
+        y += 3; }
       function h(t){ if(y > 262){ doc.addPage(); y = 16; } doc.setFont("helvetica", "bold"); doc.setFontSize(11.5); doc.text(t, L, y); y += 6.5; }
       title("Análise de Atendimento — " + c.clientName);
       body("Data: " + fmtDate(c.dateISO) + "   ·   Duração: " + fmtDur(c.durationSec) + "   ·   Resultado: " + (c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar")) + "   ·   Nota geral: " + notaTxt(c));
@@ -2912,7 +3602,7 @@ function testarIA() {
     function rankList(arr, emptyMsg){
       if(!arr.length) return '<p class="hint">' + emptyMsg + "</p>";
       return arr.map(function(c){
-        return '<div class="call-item" data-open="' + c.id + '"><div class="score-badge ' + scoreClass(c.overall) + '">' + c.overall.toFixed(1).replace(".", ",") + '<small>NOTA</small></div><div class="meta"><div class="name">' + esc(c.clientName) + '</div><div class="when">' + fmtDate(c.dateISO) + '</div><div class="pills">' + outcomePill(c) + "</div></div></div>";
+        return '<div class="call-item" data-open="' + esc(c.id) + '"><div class="score-badge ' + scoreClass(c.overall) + '">' + c.overall.toFixed(1).replace(".", ",") + '<small>NOTA</small></div><div class="meta"><div class="name">' + esc(c.clientName) + '</div><div class="when">' + fmtDate(c.dateISO) + '</div><div class="pills">' + outcomePill(c) + "</div></div></div>";
       }).join("");
     }
     function renderDashboard(){
@@ -3026,12 +3716,43 @@ function testarIA() {
       Object.keys(props).forEach(function(k){ o.properties[k] = props[k]; o.required.push(k); });
       return o;
     }
+    /* Só estes 6 alertas tiram ponto (Versão 10). Antes o tipo era texto
+       livre, e a IA criava alertas que não estão no roteiro. */
+    var ALERTA_PRECO = "Falou o preço antes da sondagem";
+    function iaTiposAlerta(){ return ALERTS.map(function(a){ return a.type; }).concat([ALERTA_PRECO]); }
+    /* Nome do alerta como a IA escreveu → nome do roteiro ("" se não é um
+       dos 6). O Apps Script pode devolver uma análise guardada antes desta
+       versão, com o nome um pouco diferente. */
+    function iaTipoAlerta(tipo){
+      function limpo(s){ return norm(s).replace(/[^a-z0-9]+/g, " ").trim(); }
+      var n = limpo(tipo), tipos = iaTiposAlerta();
+      for(var i = 0; i < tipos.length; i++){ if(limpo(tipos[i]) === n) return tipos[i]; }
+      if(/contra ?indica/.test(n)) return tipos[1];
+      if(/escassez|desconto/.test(n)) return tipos[2];
+      if(/falou mal|\bsus\b|concorrente/.test(n)) return tipos[3];
+      if(/palavrao|palavroes/.test(n)) return tipos[4];
+      if(/^ordem/.test(n) || (/preco/.test(n) && /antes|ordem|cedo|sondagem/.test(n))) return ALERTA_PRECO;
+      if(/promessa|prometeu/.test(n)) return tipos[0];
+      return "";
+    }
+    /* Nota já salva com alerta inventado: tira o alerta e devolve o ponto. */
+    function iaAlertasFora(c){
+      var a = c && c.analysis;
+      return !!(a && a.fonte === "ia" && Array.isArray(a.alerts) && a.alerts.some(function(x){ return !iaTipoAlerta(x && x.type); }));
+    }
+    function iaTirarAlertasFora(c){
+      var a = c.analysis, fora = a.alerts.filter(function(x){ return !iaTipoAlerta(x && x.type); });
+      a.alerts = a.alerts.filter(function(x){ return fora.indexOf(x) === -1; });
+      a.improve = (a.improve || []).filter(function(l){ return !fora.some(function(x){ return x && String(l).indexOf("⚠️ " + x.type) === 0; }); });
+      var notas = PARAMS.map(function(p){ return c.scores ? c.scores[p.key] : null; }).filter(function(v){ return typeof v === "number"; });
+      if(notas.length) c.overall = Math.round(Math.max(0, notas.reduce(function(s, v){ return s + v; }, 0) / notas.length - Math.min(4, a.alerts.length)) * 10) / 10;
+    }
     function iaEsquema(){
       var txt = { type: "string" }, lista = { type: "array", items: { type: "string" } }, notas = {};
       PARAMS.forEach(function(p){ notas[p.key] = iaObjeto({ aplica: { type: "boolean" }, trecho: { type: "string" }, porque: { type: "string" }, nota: { type: "number" } }); });
       return iaObjeto({
         notas: iaObjeto(notas),
-        alertas: { type: "array", items: iaObjeto({ tipo: txt, trecho: txt, correcao: txt }) },
+        alertas: { type: "array", items: iaObjeto({ tipo: { type: "string", enum: iaTiposAlerta() }, trecho: txt, correcao: txt }) },
         objecoes: { type: "array", items: iaObjeto({ tipo: txt, trecho: txt, resposta: txt }) },
         funcionou: lista, melhorar: lista, veredito: txt, proximos: lista
       });
@@ -3086,7 +3807,7 @@ function testarIA() {
         if(nota === null) return null;
         scores[p.key] = nota; soma += nota; conta++;
       }
-      var alerts = iaItens(json.alertas, "correcao", "fix");
+      var alerts = iaItens(json.alertas, "correcao", "fix").filter(function(a){ a.type = iaTipoAlerta(a.type); return !!a.type; });
       var avisos = alerts.map(function(a){ return "⚠️ " + a.type + (a.quote ? " (\"" + a.quote + "\")" : "") + " — " + a.fix; });
       var overall = conta ? Math.round(Math.max(0, soma / conta - Math.min(4, alerts.length)) * 10) / 10 : 0;
       return {
@@ -3106,7 +3827,7 @@ function testarIA() {
        cota acaba, e para tudo se a chave estiver errada. */
     var GAS_SERVIDOR_VERSAO = 0; /* versão do Apps Script lida na listagem (0 = ainda não leu) */
     var IA_CHAVE_LS = "aa_ia_chave";
-    var iaEstado = { rodando: false, timer: null, proximaEm: 0, parada: "", ultimoErro: "", pulados: {}, antigasPausadas: "", feitas: 0 };
+    var iaEstado = { rodando: false, timer: null, proximaEm: 0, parada: "", ultimoErro: "", pulados: {}, falhas: {}, timerAdiadas: null, antigasPausadas: "", feitas: 0 };
     function iaAgora(){ return Date.now(); }
     function iaHoje(agora){ var d = new Date(agora); function dd(n){ return (n < 10 ? "0" : "") + n; } return d.getFullYear() + "-" + dd(d.getMonth() + 1) + "-" + dd(d.getDate()); }
     function iaChave(){ try { return String(localStorage.getItem(IA_CHAVE_LS) || "").trim(); } catch(e){ return ""; } }
@@ -3123,10 +3844,33 @@ function testarIA() {
     }
     function iaTempo(c){ var t = new Date(c.dateISO).getTime(); return isNaN(t) ? 0 : t; }
     function iaTipo(c, agora){ var t = iaTempo(c); return (t && agora - t <= 48 * 3600000) ? "nova" : "antiga"; }
+    /* Falhas por ligação (Versão 10). Antes, a ligação que a Groq recusava
+       sempre era escolhida de novo a cada tentativa e as outras nunca eram
+       analisadas. Agora quem falhou vai para o fim da fila; se a Groq recusa
+       o pedido duas vezes, a ligação fica com a análise por frases; nas
+       outras falhas, depois de 3 ela espera 30 minutos. Editar a ligação
+       zera a conta. */
+    var IA_ADIAR_MS = 30 * 60000;
+    function iaFalhas(c){ var f = iaEstado.falhas[c.id]; return f && f.assinatura === iaAssinatura(c) ? f : { n: 0, ate: 0 }; }
+    function iaFalhou(env, recusou){
+      var f = iaEstado.falhas[env.id];
+      if(!f || f.assinatura !== env.assinatura) f = iaEstado.falhas[env.id] = { assinatura: env.assinatura, n: 0, recusas: 0, ate: 0 };
+      f.n++;
+      if(recusou && ++f.recusas >= 2) iaEstado.pulados[env.id] = env.assinatura;
+      if(f.n >= 3) f.ate = iaAgora() + IA_ADIAR_MS;
+    }
+    /* Só restou ligação adiada: volta quando a primeira puder ser tentada. O
+       timer é separado para uma ligação nova não esperar por ele. */
+    function iaEsperarAdiadas(){
+      var agora = iaAgora(), em = 0;
+      calls.forEach(function(c){ var ate = iaPrecisa(c) ? iaFalhas(c).ate : 0; if(ate > agora && (!em || ate < em)) em = ate; });
+      if(iaEstado.timerAdiadas){ clearTimeout(iaEstado.timerAdiadas); iaEstado.timerAdiadas = null; }
+      if(em) iaEstado.timerAdiadas = setTimeout(function(){ iaEstado.timerAdiadas = null; iaAvisar(); }, em - agora + 1000);
+    }
     function iaProxima(agora){
       var novas = [], antigas = [];
-      calls.forEach(function(c){ if(iaPrecisa(c)) (iaTipo(c, agora) === "nova" ? novas : antigas).push(c); });
-      function recentes(a, b){ return iaTempo(b) - iaTempo(a); }
+      calls.forEach(function(c){ if(iaPrecisa(c) && iaFalhas(c).ate <= agora) (iaTipo(c, agora) === "nova" ? novas : antigas).push(c); });
+      function recentes(a, b){ return iaFalhas(a).n - iaFalhas(b).n || iaTempo(b) - iaTempo(a); }
       if(novas.length) return novas.sort(recentes)[0];
       if(antigas.length && iaEstado.antigasPausadas !== iaHoje(agora)) return antigas.sort(recentes)[0];
       return null;
@@ -3141,19 +3885,21 @@ function testarIA() {
        ligação esperando e nada está agendado nem em andamento. */
     function iaAvisar(){
       if(iaEstado.rodando || iaEstado.timer || iaEstado.parada || !iaConfigurada()) return;
-      if(iaProxima(iaAgora())) iaAgendar(2000); else iaTalvezRelatorio();
+      if(iaProxima(iaAgora())) iaAgendar(2000); else { iaEsperarAdiadas(); iaTalvezRelatorio(); }
     }
     /* POST ao Apps Script; devolve o JSON ou null (sem rede, resposta que
        não é JSON ou mais de `ms` sem resposta). */
     function iaPedir(corpo, ms){
+      return pedirJson(getCfg().gasUrl, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(corpo) }, ms);
+    }
+    function pedirJson(url, opcoes, ms){
       var ctrl = (typeof AbortController === "function") ? new AbortController() : null;
-      var opcoes = { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(corpo) };
       if(ctrl) opcoes.signal = ctrl.signal;
       return new Promise(function(resolve){
         var acabou = false;
         function fim(v){ if(acabou) return; acabou = true; clearTimeout(relogio); resolve(v); }
         var relogio = setTimeout(function(){ if(ctrl) ctrl.abort(); fim(null); }, ms);
-        fetch(getCfg().gasUrl, opcoes).then(function(r){ return r.json(); }).then(function(j){ fim(j); }, function(){ fim(null); });
+        fetch(url, opcoes).then(function(r){ return r.json(); }).then(function(j){ fim(j); }, function(){ fim(null); });
       });
     }
     function iaRodarFila(){
@@ -3166,9 +3912,9 @@ function testarIA() {
                 transcricao: c.transcript, sistema: iaSistema(), esquema: iaEsquema(), versao: IA_VERSAO_PROMPT }, 120000)
         .then(function(r){
           var espera;
-          try { espera = iaTratar(r, env); } catch(e){ iaEstado.ultimoErro = "interno"; espera = 300000; }
+          try { espera = iaTratar(r, env); } catch(e){ iaFalhou(env); iaEstado.ultimoErro = "interno"; espera = 300000; }
           iaEstado.rodando = false;
-          if(espera >= 0){ if(iaProxima(iaAgora())) iaAgendar(espera); else iaTalvezRelatorio(); }
+          if(espera >= 0){ if(iaProxima(iaAgora())) iaAgendar(espera); else { iaEsperarAdiadas(); iaTalvezRelatorio(); } }
           iaMostrarStatus();
         });
     }
@@ -3183,13 +3929,14 @@ function testarIA() {
     /* Aplica a resposta e devolve a espera até o próximo pedido em ms
        (-1 = fila parada até a chave ser corrigida). */
     function iaTratar(r, env){
-      if(!r || typeof r !== "object"){ iaEstado.ultimoErro = "rede"; return 120000; }
+      if(!r || typeof r !== "object"){ if(navigator.onLine !== false) iaFalhou(env); iaEstado.ultimoErro = "rede"; return 120000; }
       if(r.ok === true){
         var c = iaAchar(env.id);
         if(!c || c.transcript !== env.transcricao || c.outcome !== env.resultado) return 5000; /* a ligação mudou: resposta velha */
         var res = iaParaLigacao(r.analise, r.longa);
         if(!res){ iaEstado.pulados[env.id] = env.assinatura; iaEstado.ultimoErro = "formato"; return 60000; }
-        c.scores = res.scores; c.overall = res.overall; c.objections = res.objections; c.analysis = res.analysis;
+        trocarAnalise(c, res);
+        delete iaEstado.falhas[c.id];
         iaEstado.ultimoErro = ""; iaEstado.feitas++;
         persist(); gasSaveCall(c, null, true); renderAll();
         return r.reaproveitada ? 5000 : iaEsperaServidor(r);
@@ -3201,7 +3948,9 @@ function testarIA() {
       if(erro === "chave" || erro === "config" || erro === "groq_chave"){ iaEstado.parada = erro; return -1; }
       if(erro === "formato" || erro === "grande" || erro === "pedido" || erro === "curta"){ iaEstado.pulados[env.id] = env.assinatura; return 60000; }
       if(erro === "ocupado") return 30000;
-      return 300000;
+      var recusou = r.status >= 400 && r.status < 500;
+      iaFalhou(env, recusou);
+      return recusou ? 60000 : 300000;
     }
 
     /* ---- tela: porquê de cada nota, selo e Configurações ---- */
@@ -3257,7 +4006,7 @@ function testarIA() {
        vermelha sem a chave ou com a chave recusada pelo Apps Script. */
     var IA_CHAVE_CAIXA = {
       com: '<strong class="key-word"><span aria-hidden="true">✓</span> Com chave</strong><span class="key-sub">A chave de acesso está salva neste aparelho. Não precisa digitar de novo; clicar em Salvar com o campo vazio apaga a chave.</span>',
-      sem: '<strong class="key-word"><span aria-hidden="true">✕</span> Sem chave</strong><span class="key-sub">Este aparelho não tem a chave de acesso, então a IA não roda aqui. Digite a CHAVE_ACESSO abaixo e clique em Salvar.</span>',
+      sem: '<strong class="key-word"><span aria-hidden="true">✕</span> Sem chave</strong><span class="key-sub">Este aparelho não tem a chave de acesso, então a IA não roda aqui e as ligações podem não ir para a planilha. Digite a CHAVE_ACESSO abaixo e clique em Salvar.</span>',
       errada: '<strong class="key-word"><span aria-hidden="true">✕</span> Chave errada</strong><span class="key-sub">A chave deste aparelho não confere com a CHAVE_ACESSO do Apps Script. Digite a certa abaixo e clique em Salvar.</span>'
     };
     function iaChaveEstado(){ if(!iaChave()) return "sem"; return iaEstado.parada === "chave" ? "errada" : "com"; }
@@ -3280,9 +4029,10 @@ function testarIA() {
         try { if(v) localStorage.setItem(IA_CHAVE_LS, v); else localStorage.removeItem(IA_CHAVE_LS); } catch(e){}
         if(campo) campo.value = "";
         iaEstado.parada = "";
+        gasAcesso = ""; gasMostrarAcesso();
         toast(v ? "Chave de acesso salva neste aparelho." : "Chave de acesso apagada deste aparelho.");
-        iaMostrarStatus();
         iaAvisar();
+        syncFromGoogle(true); /* com a chave: lê a planilha e envia o que ficou esperando */
       });
     }
     /* ---- relatório geral da IA (aba Aprendizado) ---- */
@@ -3528,10 +4278,13 @@ function testarIA() {
       var gasUrl = $("cfgGasUrl").value.trim(), driveFolderId = $("cfgDriveId").value.trim(), sheetId = $("cfgSheetId").value.trim();
       if(!gasUrl){ toast("Cole a URL do Web App do Apps Script (termina em /exec)."); return; }
       if(gasUrl.indexOf("script.google.com") === -1){ toast("Essa URL não parece ser do Apps Script — confira o passo 1."); return; }
-      try { localStorage.setItem(LS_CFG, JSON.stringify({ gasUrl: gasUrl, driveFolderId: driveFolderId, sheetId: sheetId })); } catch(e){}
+      /* Outro endereço = outra planilha: as ligações deste aparelho sobem para
+         ela. No mesmo endereço, a leitura já envia só o que falta. */
+      if(gasUrl !== getCfg().gasUrl) calls.forEach(function(c){ c.importada = 1; });
+      try { localStorage.setItem(LS_CFG, JSON.stringify({ gasUrl: gasUrl, driveFolderId: driveFolderId, sheetId: sheetId })); localStorage.removeItem(LS_SERVIDOR); } catch(e){}
       GAS_URL = gasUrl; GAS_DRIVE_FOLDER_ID = driveFolderId; GAS_SHEET_ID = sheetId;
-      refreshSyncBadge(); renderConfig();
-      calls.forEach(function(c){ gasSaveCall(c); });
+      gasAcesso = ""; gasMostrarAcesso();
+      persist(); refreshSyncBadge(); renderConfig();
       syncFromGoogle(); toast("Google conectado. Sincronizando…");
     });
     $("btnClearCfg").addEventListener("click", function(){ try { localStorage.removeItem(LS_CFG); } catch(e){} GAS_URL = ""; GAS_DRIVE_FOLDER_ID = ""; GAS_SHEET_ID = ""; refreshSyncBadge(); renderConfig(); toast("Voltou ao modo local."); });
@@ -3550,8 +4303,13 @@ function testarIA() {
         try { var data = JSON.parse(txt); var arr = Array.isArray(data) ? data : data.calls;
           if(!Array.isArray(arr)) throw new Error("formato");
           var ids = {}; calls.forEach(function(c){ ids[c.id] = 1; });
-          var added = 0; arr.forEach(function(c){ if(c && c.id && !ids[c.id]){ c.hasAudio = false; calls.push(c); added++; } });
+          /* o Apps Script só aceita ids neste formato; os do site já são assim */
+          arr.forEach(function(c){ if(c && c.id && !/^[A-Za-z0-9_-]{1,80}$/.test(String(c.id))) c.id = uid(); });
+          /* importada: volta para a planilha mesmo que já tenha sido excluída dela */
+          var added = 0; arr.forEach(function(c){ if(c && c.id && !ids[c.id]){ c.hasAudio = false; c.remote = false; c.importada = 1; calls.push(c); added++; } });
+          pendMudar(function(p){ arr.forEach(function(c){ if(c) delete p.excluir[c.id]; }); });
           calls.sort(function(a, b){ return new Date(b.dateISO) - new Date(a.dateISO); }); persist(); renderAll();
+          if(added) syncFromGoogle(true);
           toast(added ? added + " ligação(ões) importada(s)." : "Nenhuma ligação nova no arquivo.");
         } catch(e){ toast("Arquivo inválido — importe um JSON exportado por esta ferramenta."); }
       });
@@ -3578,7 +4336,7 @@ function testarIA() {
        salvo. Ao publicar uma versão nova, some 1 ao número abaixo
        (1, 2, 3...): é ele que faz o aviso aparecer em quem está com a aba
        aberta, e aparece no rodapé e em Configurações como "Versão N". */
-    var APP_VERSION = "9";
+    var APP_VERSION = "10";
     var UPDATE_CHECK_MS = 10 * 60 * 1000, updateLastCheck = 0;
     function parseAppVersion(html){ var m = /var APP_VERSION = "(\d[^"]*)"/.exec(html || ""); return m ? m[1] : null; }
     function appVersionLabel(){ return "Versão " + APP_VERSION; }
@@ -3597,7 +4355,8 @@ function testarIA() {
     $("btnUpdateNow").addEventListener("click", function(){
       if(recState !== "idle"){ toast("Termine a gravação antes de atualizar — a ligação em andamento seria perdida."); return; }
       var pendente = !!pendingBlob || !!$("fTranscript").value.trim() || !!whisperCurrent || whisperQueue.length > 0;
-      if(pendente && !confirm("Há uma ligação no formulário ou uma transcrição em andamento que ainda não foi salva. Atualizar agora perde isso. Atualizar mesmo assim?")) return;
+      if(pendente && !confirm("Há uma ligação no formulário ou uma transcrição em andamento que ainda não foi salva. Atualizar agora perde o que está no formulário (a gravação fica guardada e dá para recuperar depois). Atualizar mesmo assim?")) return;
+      saindoDeProposito = true;
       location.reload();
     });
     document.addEventListener("visibilitychange", function(){
@@ -3612,6 +4371,7 @@ function testarIA() {
     renderAll();
     syncFromGoogle();
     if(!gasOn()) autoCheckSavedCalls();
+    recMostrarPerdida();
     $("appVersionLine").textContent = appVersionLabel();
     setTimeout(checkForUpdate, 20000);
     </script>
