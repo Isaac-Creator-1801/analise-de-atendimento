@@ -1388,9 +1388,15 @@ function testarIA() {
       { key:"produto", name:"Explicação do produto", desc:"Explicou como usar (gotas embaixo da língua, nunca nos olhos) e o que esperar: suplemento natural, o resultado varia e não substitui médico nem cirurgia.",
         nao:"a ligação acabou antes de falar do produto",
         words:["embaixo da lingua","debaixo da lingua","em baixo da lingua","sublingual","nao pingar","nunca nos olhos","nao e colirio","nao pinga no olho","suplemento","natural","nao substitui","acompanhamento medico","seu medico","aval do medico","varia de pessoa","cada organismo","nao e milagre","nao e cura","olhos mais confortaveis","faz sentido pra","faz sentido para"] },
-      { key:"urgencia", name:"Qualificação do pagamento", desc:"Antes de fechar, soube como e quando a pessoa vai pagar (Pix, boleto ou cartão; dia da aposentadoria ou do salário) e se ela decide sozinha ou com a família. Vale também quando a pessoa contou sozinha e ele confirmou.",
+      { key:"urgencia", name:"Qualificação do pagamento", desc:"Antes do preço, perguntou quando a pessoa vai ter o dinheiro (dia da aposentadoria ou do salário) e se ela decide sozinha ou com a família. Vale também quando a pessoa contou sozinha e ele confirmou. Explicar as formas de pagamento não conta aqui: conta no critério Explicação do pagamento.",
         nao:"a ligação acabou antes de chegar ao preço ou à compra",
-        words:["quem decide","quem ajuda","decide sozinh","seu filho","sua filha","mandar as informacoes","aposentadoria","dia do pagamento","quando recebe","quando cai","dia que recebe","salario","boleto ou cartao","pix, boleto","pix ou boleto","forma de pagamento","como vai pagar","prefere pagar","testar o link","link do cartao"] },
+        words:["quem decide","quem ajuda","decide sozinh","seu filho","sua filha","mandar as informacoes","aposentadoria","dia do pagamento","quando recebe","quando cai","dia que recebe","salario","como vai pagar","prefere pagar"] },
+      /* Versão 11: separado da qualificação a pedido dela (28/12). O Gabriel
+         explicava bem boleto e cartão e a nota de pagamento não subia,
+         porque a qualificação cobra as perguntas (dia do dinheiro, quem decide). */
+      { key:"formas", name:"Explicação do pagamento", desc:"Explicou com clareza as formas de pagamento: Pix, boleto à vista ou cartão parcelado (com juros), como a pessoa recebe o boleto ou o link no WhatsApp e onde paga (lotérica, banco ou aplicativo).",
+        nao:"a ligação acabou antes de chegar ao preço ou à compra",
+        words:["boleto","cartao","pix","parcela","parcelinha","a vista","loterica","boleto ou cartao","pix ou boleto","forma de pagamento","formas de pagamento","metodo de pagamento","metodos de pagamento","testar o link","link do cartao","linkzinho","juros"] },
       { key:"confianca", name:"Segurança na compra", desc:"Deixou claro que a pessoa só paga depois de receber (nunca ao entregador) e como serão o pagamento e o acompanhamento (equipe no WhatsApp, termo de compromisso, rastreio). Se a pessoa desconfiou de golpe, respondeu com prova concreta (CNPJ, endereço da empresa).",
         nao:"a ligação acabou antes de chegar ao preço ou à compra",
         words:["so paga quando","so paga depois","paga quando chegar","paga quando receber","depois de receber","na entrega","nao e uma compra as cegas","cnpj","endereco da empresa","rastreio","codigo de rastreio","nota fiscal","pode conferir","nao precisa pagar agora","nao paga nada agora"] },
@@ -3533,7 +3539,7 @@ function testarIA() {
       function showDriveAudio(box){
         var m = /\/d\/([^/]+)/.exec(c.audioUrl || "") || /[?&]id=([^&]+)/.exec(c.audioUrl || "");
         box.innerHTML = "";
-        if(m){ var au = document.createElement("audio"); au.controls = true; au.style.width = "100%"; au.src = "https://drive.google.com/uc?export=download&id=" + m[1]; box.appendChild(au); }
+        if(m) tocadorAudio(box, "https://drive.google.com/uc?export=download&id=" + m[1]);
         var p = document.createElement("p"); p.className = "hint";
         p.innerHTML = 'Áudio salvo no Google Drive. <a href="' + esc(c.audioUrl) + '" target="_blank" rel="noopener">Abrir / baixar no Drive</a>';
         box.appendChild(p);
@@ -3542,12 +3548,47 @@ function testarIA() {
       if(c.hasAudio){
         idbGet(c.id).then(function(blob){
           var box = $("audioBox"); if(!box) return;
-          if(blob){ box.innerHTML = ""; var au = document.createElement("audio"); au.controls = true; au.style.width = "100%"; au.src = URL.createObjectURL(blob); box.appendChild(au);
+          if(blob){ box.innerHTML = ""; tocadorAudio(box, URL.createObjectURL(blob));
             var dl = $("btnDlAudio"); if(dl) dl.addEventListener("click", function(){ var ext = blob.type.indexOf("mp4") !== -1 ? "m4a" : "webm"; download("ligacao-" + c.clientName.replace(/\s+/g, "-").toLowerCase() + "." + ext, blob); });
           } else if(c.audioUrl){ showDriveAudio(box); }
           else { box.innerHTML = '<p class="hint">O áudio desta ligação está no aparelho onde ela foi gravada.</p>'; var d2 = $("btnDlAudio"); if(d2) d2.disabled = true; }
         });
       } else if(c.audioUrl){ showDriveAudio($("audioBox")); }
+    }
+
+    /* ---- tocador do áudio da ligação (Versão 11) ----
+       Reclamação do Gabriel (28/12): numa ligação de 8 minutos a barra não
+       mostrava o áudio todo e não dava para pular. A gravação WebM do
+       navegador sai sem a duração no cabeçalho, e o Chrome informa
+       "Infinity" até ler o arquivo inteiro. O tocador pula para o fim uma
+       vez, o navegador acha a duração, e volta ao início. Velocidade 1x,
+       1,5x e 2x, a pedido dele. */
+    var VELOCIDADES_AUDIO = [1, 1.5, 2];
+    function corrigirDuracaoAudio(au){
+      au.addEventListener("loadedmetadata", function(){
+        if(au.duration !== Infinity && !isNaN(au.duration)) return;
+        function pronto(){ if(au.duration === Infinity || isNaN(au.duration)) return; au.removeEventListener("durationchange", pronto); au.currentTime = 0; }
+        au.addEventListener("durationchange", pronto);
+        au.currentTime = 1e101;
+      });
+    }
+    function mudarVelocidadeAudio(au, v){ au.playbackRate = VELOCIDADES_AUDIO.indexOf(v) !== -1 ? v : 1; }
+    function tocadorAudio(box, src){
+      var au = document.createElement("audio"); au.controls = true; au.preload = "metadata"; au.style.width = "100%";
+      corrigirDuracaoAudio(au); au.src = src; box.appendChild(au);
+      var linha = document.createElement("div"); linha.className = "row"; linha.style.marginTop = "6px";
+      VELOCIDADES_AUDIO.forEach(function(v){
+        var b = document.createElement("button"); b.type = "button"; b.className = "btn small" + (v === 1 ? "" : " ghost");
+        b.textContent = String(v).replace(".", ",") + "x"; b.setAttribute("aria-label", "Velocidade " + b.textContent);
+        b.addEventListener("click", function(){
+          mudarVelocidadeAudio(au, v);
+          linha.querySelectorAll("button").forEach(function(x){ x.className = "btn small" + (x === b ? "" : " ghost"); x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
+        });
+        b.setAttribute("aria-pressed", v === 1 ? "true" : "false");
+        linha.appendChild(b);
+      });
+      box.appendChild(linha);
+      return au;
     }
 
     /* ---------------- PDF da análise ---------------- */
@@ -3565,7 +3606,7 @@ function testarIA() {
       body("Data: " + fmtDate(c.dateISO) + "   ·   Duração: " + fmtDur(c.durationSec) + "   ·   Resultado: " + (c.outcome === "fechou" ? "Fechou a venda" : (c.outcome === "nao_fechou" ? "Não fechou" : "Ficou de retornar")) + "   ·   Nota geral: " + notaTxt(c));
       if(isShortTranscript(c.transcript)) body("AVISO: Transcrição muito curta para uma análise detalhada — grave uma ligação real ou cole a transcrição completa. As notas e textos deste PDF foram gerados com texto insuficiente e NÃO são uma avaliação real desta ligação.");
       h("Notas por parâmetro");
-      PARAMS.forEach(function(p){ var v = c.scores ? c.scores[p.key] : 0; body("• " + p.name + ": " + (v === null ? "não se aplica nesta ligação" : (Number(v) || 0).toFixed(1).replace(".", ",") + " / 10")); });
+      PARAMS.forEach(function(p){ var v = c.scores ? c.scores[p.key] : 0; body("• " + p.name + ": " + (v === null || v === undefined ? "não se aplica nesta ligação" : (Number(v) || 0).toFixed(1).replace(".", ",") + " / 10")); });
       h("Análise geral"); body(c.analysis.verdict);
       h("O que funcionou bem"); (c.analysis.worked || []).forEach(function(w){ body("• " + w); });
       h("O que melhorar"); (c.analysis.improve || []).forEach(function(w){ body("• " + w); });
@@ -3669,7 +3710,7 @@ function testarIA() {
        objetivo do critério, não pelas palavras do roteiro; e o alerta tira
        ponto só uma vez (da nota geral). Análise feita com a versão 1 volta
        para a fila e é refeita. */
-    var IA_VERSAO_PROMPT = 2;
+    var IA_VERSAO_PROMPT = 3; /* 3 = critério Explicação do pagamento (Versão 11) */
 
     function iaSistema(){
       var linhas = [
@@ -3677,7 +3718,7 @@ function testarIA() {
         "A transcrição foi feita automaticamente pelo celular: pode ter palavras erradas e frases cortadas, e não diz quem está falando. Deduza pelo contexto quem fala. CPF e telefones aparecem como [número oculto].",
         "",
         "O que fazer:",
-        "1. Para cada um dos 8 critérios abaixo, veja primeiro se ele se aplica nesta ligação. Se a situação do critério não aconteceu (cada critério diz quando não se aplica) ou ficou no trecho omitido de uma ligação longa, marque \"aplica\": false, deixe a nota 0 e diga em \"porque\" por que não se aplica. Critério que não se aplica fica fora da média e não é falha do Gabriel.",
+        "1. Para cada um dos " + PARAMS.length + " critérios abaixo, veja primeiro se ele se aplica nesta ligação. Se a situação do critério não aconteceu (cada critério diz quando não se aplica) ou ficou no trecho omitido de uma ligação longa, marque \"aplica\": false, deixe a nota 0 e diga em \"porque\" por que não se aplica. Critério que não se aplica fica fora da média e não é falha do Gabriel.",
         "2. Se o critério se aplica, marque \"aplica\": true e dê uma nota de 0 a 10, olhando só o que o Gabriel fez nesta ligação. 0 a 2: não fez, mesmo tendo como fazer. 3 a 4: tentou, mas faltou o principal. 5 a 6: fez o principal, com falhas. 7 a 8: fez bem, o objetivo do critério foi atingido. 9 a 10: fez muito bem, com quase tudo o que o roteiro sugere.",
         "3. Julgue pelo objetivo de cada critério, não pelas palavras exatas: os exemplos são sugestões do roteiro, não uma lista obrigatória. Se o Gabriel chegou ao objetivo com outras palavras, conta. Ex.: \"quem está falando é o Gabriel\" é apresentação; pedir um \"sim\" ou \"ok\" no WhatsApp vale como o CONFIRMO; o compromisso de pagar falado na ligação é confirmação.",
         "4. Em cada critério, copie em \"trecho\" a fala da transcrição que mostra o que aconteceu, exatamente como está escrita (no máximo uma frase). Se não houver, deixe \"trecho\" vazio.",
@@ -3695,7 +3736,7 @@ function testarIA() {
         "- Escreva em português do Brasil, simples e direto, sem termos técnicos e sem palavras em inglês.",
         "- Nunca sugira prometer cura ou resultado, inventar desconto ou escassez, ou dizer que o produto não tem contraindicação.",
         "",
-        "Os 8 critérios (a palavra entre parênteses é a chave usada em \"notas\"):"
+        "Os " + PARAMS.length + " critérios (a palavra entre parênteses é a chave usada em \"notas\"):"
       ];
       PARAMS.forEach(function(p){ linhas.push("- " + p.name + " (" + p.key + "): " + p.desc + " Não se aplica quando " + p.nao + "."); });
       linhas.push("", "Alertas (atitudes contra o roteiro):");
@@ -3960,7 +4001,7 @@ function testarIA() {
     function scoreRowsHtml(c){
       var a = c.analysis || {};
       return PARAMS.map(function(p){
-        var bruto = c.scores ? c.scores[p.key] : 0, naoSeAplica = bruto === null;
+        var bruto = c.scores ? c.scores[p.key] : 0, naoSeAplica = bruto === null || bruto === undefined; /* undefined: critério novo numa análise antiga */
         var v = Number(bruto || 0) || 0, cls = v >= 7 ? "" : (v >= 5 ? "mid" : "low"), w = Math.max(4, v * 10);
         var y = (a.why && a.why[p.key]) || (a.fonte === "ia" ? null : whyFrases(c.transcript || "", p));
         var why = (y && (y.texto || y.trecho))
@@ -4336,7 +4377,7 @@ function testarIA() {
        salvo. Ao publicar uma versão nova, some 1 ao número abaixo
        (1, 2, 3...): é ele que faz o aviso aparecer em quem está com a aba
        aberta, e aparece no rodapé e em Configurações como "Versão N". */
-    var APP_VERSION = "10";
+    var APP_VERSION = "11";
     var UPDATE_CHECK_MS = 10 * 60 * 1000, updateLastCheck = 0;
     function parseAppVersion(html){ var m = /var APP_VERSION = "(\d[^"]*)"/.exec(html || ""); return m ? m[1] : null; }
     function appVersionLabel(){ return "Versão " + APP_VERSION; }
